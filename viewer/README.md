@@ -58,6 +58,14 @@ Extract the ZIP into a **copy** of the installation's `SCREAMER` directory. Choo
 
 ## play.html — drivable reconstruction
 
+**Graphics switch.** `play.html` draws the race either *classic* (the traced renderer, unchanged) or *enhanced* (`play-fx.js`, nothing in it
+comes from the game). **V** switches during a race, **1–9** and **0** switch single enhancements, and the menu has the same switches; they are kept in
+the browser (`screamer-gfx`). 1 mipmaps and anisotropic filtering, 2 two depth ranges, 3 sky drawn in WebGL (follows camera roll), 4 one
+sorted see-through pass, 5 smoke that stays in the world (in the game it moves with the car, 0x19828), 6 skid marks, 7 speed-dependent field
+of view and shake (off by default with reduced motion), 8 light per circuit, 9 headlights, lamps and lit windows on the night circuit,
+0 rivals drawn with smoothed sideways moves (the rules shift them by the whole overlap in one tick).
+The driving is not affected.
+
 `play.html` is a WebGL racer built from the extracted data (track geometry, car models,
 textures, sky pictures, sound samples, racing lines, markers, `CARS.DTR` and the
 `MAPnX.DTR` difficulty tables). The driving model follows the disassembly:

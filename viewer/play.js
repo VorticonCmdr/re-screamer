@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-const M = window.MANIFEST, GLV = window.GLV, SCR = window.SCR;
+const M = window.MANIFEST, GLV = window.GLV, SCR = window.SCR, FX = window.PLAYFX;
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
 
@@ -221,6 +221,7 @@ function Renderer(cv) {
   gl.linkProgram(prog); gl.useProgram(prog);
   const U = {}; ['uMVP','uModel','uTex','uCol','uShade','uView','uEnv'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
   const loc = { n: gl.getAttribLocation(prog, 'aN'), pos: gl.getAttribLocation(prog, 'aPos'), uv: gl.getAttribLocation(prog, 'aUv'), sh: gl.getAttribLocation(prog, 'aSh') };
+  const fx = FX.create(gl, loc);
   gl.enable(gl.DEPTH_TEST);
   // Faces are one-sided: signs carry a second, mirrored face for their back. Drawing both made them flicker.
   // The data is mirrored in X for display, which reverses the winding, so the faces to drop are GL's "front" ones.
@@ -244,7 +245,7 @@ function Renderer(cv) {
       gl.enableVertexAttribArray(loc.uv); gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 36, 12);
       gl.enableVertexAttribArray(loc.sh); gl.vertexAttribPointer(loc.sh, 1, gl.FLOAT, false, 36, 20);
       if (loc.n >= 0) { gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 36, 24); }
-      let col = null, texs = null, seq = null, shade = 0;
+      let col = null, texs = null, mips = null, seq = null, shade = 0;
       if (typeof key === 'string' && key[0] === 'c') { const c = +key.slice(1) * 3, p = ts.pal; col = [p[c]/255, p[c+1]/255, p[c+2]/255, 1]; }
       else { const e = ts.tex[+key]; if (!e || !e.frames.length) continue; seq = e.seq || null;
         if (e.type === 224 && ts.raw) {            // shade texture: the pixels are shade-table rows, turned into a brightness factor
@@ -253,9 +254,9 @@ function Renderer(cv) {
             for (let i = 0; i < src.length; i++) { const [t, r, g, b] = shadeMix(src.charCodeAt(i) & 63);
               px[i*4] = Math.round(r * t); px[i*4+1] = Math.round(g * t); px[i*4+2] = Math.round(b * t); px[i*4+3] = Math.round(255 * (1 - t)); }
             return mkTex(e.w, e.h, px, true); });
-        } else texs = e.frames.map(fr => mkTex(e.w, e.h, new Uint8Array(fr.buffer), false));
+        } else { texs = e.frames.map(fr => mkTex(e.w, e.h, new Uint8Array(fr.buffer), false)); mips = e.frames.map(fr => fx.mipTex(e.w, e.h, new Uint8Array(fr.buffer))); }
       }
-      out.push({ vao, n: arr.length / 9, col, texs, seq, shade, env: !col && ts.tex[+key].type === 160 });
+      out.push({ vao, n: arr.length / 9, col, texs, mips, seq, shade, env: !col && ts.tex[+key].type === 160 });
     }
     return out;
   }
@@ -276,6 +277,8 @@ function Renderer(cv) {
   // reflection textures (type 160) take their own phase: the marker zone's reflection picture
   let viewM = null; function setView(v) { viewM = v; }
   function drawBatches(batches, mvp, model, phase, envPhase, envOff) {
+    if (FX.S.on) { fx.add(batches, model, phase, envPhase, envOff); return; }   // enhanced graphics: collected, drawn by fx.flush
+    gl.useProgram(prog);
     if (viewM) gl.uniformMatrix4fv(U.uView, false, viewM);
     gl.uniformMatrix4fv(U.uMVP, false, mvp); gl.uniformMatrix4fv(U.uModel, false, model || ident);
     for (let pass = 0; pass < 2; pass++) for (const b of batches) {
@@ -290,7 +293,7 @@ function Renderer(cv) {
     }
   }
   function frame() { gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); }
-  return { gl, buildBatches, carMesh, animMeshes, drawBatches, setView, frame, aspect: () => cv.width / cv.height };
+  return { gl, fx, buildBatches, carMesh, animMeshes, drawBatches, setView, frame, aspect: () => cv.width / cv.height };
 }
 
 // ---- game ----------------------------------------------------------------------------------
@@ -341,6 +344,7 @@ addEventListener('keydown', e => { const k = e.code;
   if (rebinding) { e.preventDefault(); if (k === 'Escape') { rebinding = null; ctlPanel(); } else setBind(rebinding, { k }); return; }
   if (!e.repeat) keys.add(k);
   if (!game) return; const g = game;
+  if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !ACTIONS.some(([a]) => BIND[a].k === k) && gfxKey(k)) { e.preventDefault(); return; }
   if (k.startsWith('Arrow') || k === 'Space' || k.startsWith('Alt') || ACTIONS.some(([a]) => BIND[a].k === k)) e.preventDefault();
   if (e.repeat) return;
   if (g.state === 'again') {                                             // [code 0x21B04] PLAY AGAIN?: up/left = yes, down/right = no, Enter takes it, Esc = no
@@ -362,6 +366,18 @@ addEventListener('keydown', e => { const k = e.code;
   if (k === 'KeyM') g.mapZoom = (g.mapZoom + 1) % 4;                     // [code 0x2126D] M steps the map through off and three sizes
   if (k === 'KeyR') respawn(g); if (k === 'KeyC') g.camMode = (g.camMode + 1) % CAMS.length; });
 addEventListener('keyup', e => keys.delete(e.code));
+// ---- graphics switch (not part of the game): V changes between classic and enhanced, 1-9 and 0 switch single enhancements
+function gfxSet(k, v) { FX.S[k] = v; FX.save(); gfxPanel(); }
+function gfxToast(text) { const e = $('cheat'); e.textContent = text; e.style.opacity = '1'; clearTimeout(e._t); e._t = setTimeout(() => { e.style.opacity = '0'; }, 1800); }
+function gfxKey(k) {
+  if (k === 'KeyV') { gfxSet('on', !FX.S.on); gfxToast('Graphics: ' + (FX.S.on ? 'enhanced' : 'classic')); return true; }
+  const m = /^Digit([0-9])$/.exec(k), it = m && FX.LIST[(+m[1] + 9) % 10]; if (!it) return false;
+  if (!FX.S.on) { gfxToast('Press V for enhanced graphics first'); return true; }
+  gfxSet(it[0], !FX.S[it[0]]); gfxToast(m[1] + ' · ' + it[1] + ': ' + (FX.S[it[0]] ? 'on' : 'off')); return true; }
+function gfxPanel() { $('selGfx').value = FX.S.on ? '1' : '0'; const box = $('gfxRows'); box.replaceChildren();
+  FX.LIST.forEach(([k, name], i) => { const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = FX.S[k]; c.disabled = !FX.S.on; c.onchange = () => gfxSet(k, c.checked);
+    l.append(c, ' ' + (i + 1) % 10 + ' · ' + name); box.append(l); }); }
+$('selGfx').onchange = () => gfxSet('on', $('selGfx').value === '1'); gfxPanel();
 addEventListener('blur', () => keys.clear());
 
 
@@ -602,11 +618,14 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode, champ) {
     noClock: $('selClock').value === '0' || CHEAT.clock, state: 'countdown', lightT: 0, light: 0, lightSaid: -1, camMode: 1, time: 0, total: 0,
     doneT: 0, timeOver: false, envGain: 0.008, spT: {}, hadLead: false, tick: 0, sel: 0, paused: false, mapZoom: 1, ndSpd: 0, ndRpm: 0, dial: dialRows(v[0]), pal: data.ts.pal, params: [trackIdx, car.id, nOpp, nLaps, diff, mode, champ], cdIdx: -1, champ, mirror: CHEAT.mirror, updown: CHEAT.updown, obstCol,
     cam: { x: c.x - Math.cos(c.h) * 1700, y: c.y + 500, z: c.z + Math.sin(c.h) * 1700, yaw: c.h, pitch: -0.12, roll: 0 } };
+  g.fx = FX.fresh(); g.gfxLight = FX.LIGHTS[tr.key] || FX.DEFAULT; g.shadow.decal = true; for (const m of [g.playerMesh, g.ghostMesh, ...opps.map(o => o.mesh)]) if (m) m.car = true;
+  g.lamps = FX.lamps(data.models[v[0]], data.ts); for (const o of opps) o.lamps = FX.lamps(data.models[(M.cars.rows.find(r => r.id === o.carId) || car).vals[0]], data.ts);
   game = g; acc = 0; lastT = performance.now(); SND.q.length = 0; SND.quiet = 0.7; SND.cur = null; SND.curBase = null;
   $('menu').hidden = true; $('hudc').hidden = false; HUD.tint = {};
 
   $('sky').style.backgroundImage = tr.bck ? 'url("' + SCR.url(tr.bck) + '")' : 'none';
   $('sky').style.backgroundColor = 'rgb(' + pal[ci] + ',' + pal[ci + 1] + ',' + pal[ci + 2] + ')';   // [code] the screen below the picture is filled with TRACK_DATA "color"
+  R.fx.setSky(tr.bck ? SCR.url(tr.bck) : null, [pal[ci] / 255, pal[ci + 1] / 255, pal[ci + 2] / 255]);
   // music [CD_TRACKS]: one tune per circuit; CD track = its number + 1
   const mu = Object.keys(M.musicUse || {}).find(k => M.musicUse[k].includes(tr.name)), cd = mu && (M.cd || []).find(x => x.name === 'CD track ' + (+mu + 1));
   if (SND.music) { SND.music.pause(); SND.music = null; }
@@ -695,7 +714,7 @@ function step(g, dt) {
     if (!wrongWay) held(T, !!(Mk[c.mk] && (Mk[c.mk][4] & 4)), 'BEND', 0, dt);
     held(T, Math.abs(c.drift) >= 1, 'SKID', c.GRIP * 2.9, dt);           // a slide kept up for grip x 2.9 s
     c.hitE = ease(c.hitE || 0, c.hitNow ? 1 : 0, 0x32, dt); c.hitNow = false; every(T, c.hitE > 0.8, 'HITCAR', 0, dt); }
-  camera(g, dt);
+  FX.tick(g, dt, groundAt); camera(g, dt);
 }
 
 // ---- the player's car ----------------------------------------------------------------------
@@ -772,7 +791,7 @@ function drive(g, c, dt, inp) {
   // crash flip [code 0x18528]: thrown up at 3000, gravity 6000, four landings at 40 %
   if (c.state === 1) {
     c.yoff += c.vy * dt; c.vy -= 6000 * dt; c.rollRate *= Math.pow(0.985, 50 * dt); c.roll += c.rollRate * dt;
-    if (c.yoff <= 0) { c.bounces++; c.yoff = 0; c.vy = -c.vy * 0.4; c.roll = 0; c.rollRate = (c.bounces & 1) ? -0.6 : 0.6; c.smokeT = 1; puff(g, c, dt);   // a landing raises smoke, no sound
+    if (c.yoff <= 0) { c.bounces++; g.fx.jolt = Math.max(g.fx.jolt, 0.5); c.yoff = 0; c.vy = -c.vy * 0.4; c.roll = 0; c.rollRate = (c.bounces & 1) ? -0.6 : 0.6; c.smokeT = 1; puff(g, c, dt);   // a landing raises smoke, no sound
       if (c.bounces > 3) { c.state = 0; c.vy = 0; } }
   }
 
@@ -867,8 +886,9 @@ function edgeHit(g, c, hit) {
   if (c.v * mis > c.CRASH && !c.env) {                                    // [code 0x16D8B] and only outside the reflection zones                                             // crash: flip, 60 % speed, heading back to the track direction
     c.state = 1; c.v *= 0.6; c.h = tang + Math.round(wrapPi(c.h - tang) / (2 * Math.PI)) * 2 * Math.PI;
     c.vy = 3000; c.yoff = 0; c.bounces = 0; c.roll = 0; c.rollRate = 12; c.slideVis = c.slideAng = c.driftT = c.bskid = 0; c.spin = 0;
-    play('DENTONE'); say('CRASH', 0.5); return; }
+    g.fx.jolt = 1; play('DENTONE'); say('CRASH', 0.5); return; }
   c.rebX = hit.mx / l; c.rebZ = hit.mz / l; c.reb = Math.min(5000, 2 * c.v * impact * impact + 2000);
+  if (impact > 0.03) g.fx.jolt = Math.max(g.fx.jolt, Math.min(1, 0.15 + impact * c.v / c.MAXSPD * 2));
   c.v = Math.max(0, c.v - c.v * 0.9 * impact);
   c.spinImp = ((hit.outR ? 1 : 0) - (hit.outL ? 1 : 0)) * impact * 5;    // front right corner out: turn left, and the reverse
   c.bskid = 0; c.slideAng = 0; c.driftT = 0; if (c.spin === 0) c.slideVis = 0;
@@ -963,7 +983,7 @@ function playerHitsOpp(g, c, o, dt, Fx, Fz, Rx, Rz) {
   for (const a of c.cOffs) for (const b of o.cOffs) {
     const ddx = (c.x + Fx * a) - (o.x + ox * b), ddz = (c.z + Fz * a) - (o.z + oz * b), d = Math.max(1, Math.trunc(Math.hypot(ddx, ddz)));
     if (d >= RR) continue;
-    c.hitNow = true; if (o.hitCd <= 0) { o.hitCd = 0.25; play('CRASH'); }
+    c.hitNow = true; g.fx.jolt = Math.max(g.fx.jolt, Math.min(0.7, 0.15 + Math.abs(c.v - o.v) / c.MAXSPD)); if (o.hitCd <= 0) { o.hitCd = 0.25; play('CRASH'); }
     const nx = ddx / d, nz = ddz / d, ov = RR - d;                       // from the rival towards the player
     if (groundAt(g.world, o.x - nx * ov, o.z - nz * ov, o.y)) {          // the rival gives way if it has ground there
       const rx = c.x - o.x, rz = c.z - o.z;
@@ -1061,14 +1081,21 @@ function carMatrix(x, y, z, h, n, roll, pitch) {
 
 const TAN_H = 0.625;       // [VIS.TAB / projection] half the 640-pixel screen over a focal length of 512
 function render(g) {
-  R.frame();
-  const c = g.car, cm = g.cam, asp = R.aspect(), incar = !!CAMS[g.camMode].incar;
-  const tanV = asp >= 4 / 3 ? TAN_H * 0.75 : TAN_H / asp, fovY = 2 * Math.atan(tanV);
+  R.frame(); R.fx.begin(); let cm = g.cam;
+  const c = g.car, asp = R.aspect(), incar = !!CAMS[g.camMode].incar;
+  let tanV = asp >= 4 / 3 ? TAN_H * 0.75 : TAN_H / asp;
+  if (FX.has('speed')) { const e = g.fx, T = g.time;                     // [enhanced] wider view at speed, shake off the road and after a hit; the camera's own state is left alone
+    if (!CAMS[g.camMode].cockpit) tanV *= 1 + 0.16 * Math.pow(e.speed, 2.2);
+    const amp = e.jolt + (c.offroad && c.yoff <= 0 ? 0.35 * Math.min(1, c.v / 6000) : 0) + 0.05 * Math.pow(e.speed, 4), k = amp * (incar ? 0.5 : 1);
+    if (k > 0.001) { const w = (a, b) => Math.sin(T * a) * 0.6 + Math.sin(T * b + 1.7) * 0.4;
+      cm = Object.assign({}, cm, { y: cm.y + 22 * k * w(71, 113), yaw: cm.yaw + 0.006 * k * w(59, 97), pitch: cm.pitch + 0.008 * k * w(67, 103), roll: cm.roll + 0.012 * k * w(41, 83) }); } }
+  const fovY = 2 * Math.atan(tanV);
   const cp = Math.cos(cm.pitch), dir = [Math.cos(cm.yaw) * cp, Math.sin(cm.pitch), -Math.sin(cm.yaw) * cp];
   const eye = [cm.x, cm.y, cm.z], rt = [Math.sin(cm.yaw), 0, Math.cos(cm.yaw)], sr = Math.sin(cm.roll), cr = Math.cos(cm.roll);
   const cockpit = !!CAMS[g.camMode].cockpit, proj = persp(fovY, asp, incar ? 30 : 60, 1200000), vOff = cockpit ? (200 - 132) / 200 : 0;
   proj[9] = -vOff;                                                       // cockpit view: the picture's centre is row 132 of 400
   const ck = $('cock'); if (ck.hidden === cockpit) { ck.hidden = !cockpit; if (cockpit) ck.src = g.cock; }
+  const glow = [], cones = [], lit = FX.S.on && g.gfxLight.night;
   const view = lookAt(eye, [eye[0] + dir[0], eye[1] + dir[1], eye[2] + dir[2]], [-rt[0] * sr, cr, -rt[2] * sr]), mvp = mul(proj, view); R.setView(view);
   // [code 0xC2270] the reflection slides with each car's movement as seen from the camera: movement x gain is added up and
   // its whole part, modulo 256, shifts the picture. The gain is 0.002 in the open and 0.03 in the reflection zones [0x1814C].
@@ -1084,19 +1111,29 @@ function render(g) {
     R.drawBatches(g.ghostMesh, mvp, carMatrix(q.x, q.y, q.z, a[3], [a[4], a[5], a[6]], a[7], 0), carPh(g.ghost.paint || 0, false, a[11] ? 5000 : 0), a[8], envOf(q, q.x, q.y, q.z)); }
   for (const o of g.obst) if (!o.gone) R.drawBatches(o.mesh, mvp, carMatrix(o.x, o.y, o.z, o.h, null, o.tum, o.tum * 0.5));
   for (const t of g.traffic) { if (!t.mesh) continue; const s = atDist(t.line, t.dist); if (Math.hypot(s.p[0] - cm.x, s.p[2] - cm.z) < 52000) R.drawBatches(t.mesh, mvp, carMatrix(s.p[0], s.p[1], s.p[2], s.head, null, 0, 0)); }
-  for (const o of g.opps) { R.drawBatches(g.shadow, mvp, carMatrix(o.x, o.y + 6, o.z, o.h, o.n, 0, 0)); R.drawBatches(o.mesh, mvp, carMatrix(o.x, o.y + (o.state === 1 ? 250 * Math.abs(Math.sin(o.aR + o.aP)) : 0), o.z, o.h + o.slide + o.aY, o.n, o.lean + o.bRoll + o.aR, o.bPitch + o.aP), carPh(o.paint, false, o.v), c.env || 0, envOf(o, o.x, o.y, o.z)); }
+  for (const o of g.opps) { const q = FX.pose(o); R.drawBatches(g.shadow, mvp, carMatrix(q.x, q.y + 6, q.z, o.h + q.yaw, o.n, 0, 0)); const om = carMatrix(q.x, q.y + (o.state === 1 ? 250 * Math.abs(Math.sin(o.aR + o.aP)) : 0), q.z, o.h + q.yaw + o.slide + o.aY, o.n, o.lean + o.bRoll + o.aR, o.bPitch + o.aP); if (lit) FX.carLamps(o.lamps, om, o.v < (o.gfxV || 0) - 20, false, glow, cones); o.gfxV = o.v; R.drawBatches(o.mesh, mvp, om, carPh(o.paint, false, o.v), c.env || 0, envOf(o, o.x, o.y, o.z)); }
+  const pm = carMatrix(c.x, c.y + c.susp + c.yoff + (c.state === 1 ? 250 * Math.abs(Math.sin(c.roll)) : 0), c.z, c.h + c.slideVis, c.n, c.roll + c.rollB, c.pitchB); if (lit) { const og = []; FX.carLamps(g.lamps, pm, c.brk > 0, true, og, cones); if (!incar) glow.push(...og); }
   if (!incar) {
     R.drawBatches(g.shadow, mvp, carMatrix(c.x, c.y + 6, c.z, c.h + c.slideVis, c.n, 0, 0));
-    R.drawBatches(g.playerMesh, mvp, carMatrix(c.x, c.y + c.susp + c.yoff + (c.state === 1 ? 250 * Math.abs(Math.sin(c.roll)) : 0), c.z, c.h + c.slideVis, c.n, c.roll + c.rollB, c.pitchB), carPh(g.paint, c.brk > 0, c.v), c.env || 0, envOf(c, c.x, c.y, c.z));
+    R.drawBatches(g.playerMesh, mvp, pm, carPh(g.paint, c.brk > 0, c.v), c.env || 0, envOf(c, c.x, c.y, c.z));
   }
-  { const hh = c.h + c.slideVis, fx = Math.cos(hh), fz = -Math.sin(hh), rx = Math.sin(hh), rz = Math.cos(hh);   // smoke puffs
+  if (!FX.has('smoke')) { const hh = c.h + c.slideVis, fx = Math.cos(hh), fz = -Math.sin(hh), rx = Math.sin(hh), rz = Math.cos(hh);   // smoke puffs
     for (const p of g.smoke) R.drawBatches(g.smokeMesh, mvp, carMatrix(c.x + rx * p.lx - fx * p.lz, c.y + 284, c.z + rz * p.lx - fz * p.lz, hh, null, 0, 0), p.t); }
   // [code 0x83CA8] sky picture: drawn at twice its size, its bottom 42 rows below the horizon, moved one screen pixel per
   // 1/2048 of a turn (so it repeats every half turn); the rest of the screen below it is one flat colour
   const sky = $('sky'), W = innerWidth, H = innerHeight, Fpx = (H / 2) / tanV, sh = asp >= 4 / 3 ? (H * 4 / 3) / 640 : W / 640, sv = sh * 1.2;
   const hy = H / 2 + Math.tan(cm.pitch) * Fpx - vOff * H / 2;
   sky.style.backgroundSize = (1024 * sh) + 'px ' + (512 * sv) + 'px';
+  const skyX = (cm.yaw - Math.PI / 2) * 1024 / Math.PI * sh, skyY = hy + 42 * sv - 512 * sv;
   sky.style.backgroundPosition = ((cm.yaw - Math.PI / 2) * 1024 / Math.PI * sh) + 'px ' + (hy + 42 * sv - 512 * sv) + 'px';
+  if (!FX.S.on) return;
+  // [enhanced] everything collected above is drawn here
+  const dp = $('cv').width / W, dpy = $('cv').height / H, cpr = [view[0], view[4], view[8]], cup = [view[1], view[5], view[9]], own = cones.pop();
+  cones.sort((a, b) => Math.hypot(a.p[0] - cm.x, a.p[2] - cm.z) - Math.hypot(b.p[0] - cm.x, b.p[2] - cm.z)); if (own) cones.unshift(own);
+  const quadsAt = FX.quads(g, R.fx, eye, cpr, cup, glow);
+  R.fx.flush({ near: incar ? 30 : 60, view, mul, eye, light: g.gfxLight, lights: cones, quadsAt,
+    proj: (n, f) => { const p = persp(fovY, asp, n, f); p[9] = -vOff; return p; },
+    sky: { res: [W * dp, H * dpy], mid: [W * dp / 2, (H / 2 - vOff * H / 2) * dpy], size: [1024 * sh * dp, 512 * sv * dpy], pos: [skyX * dp, skyY * dpy], roll: cm.roll } });
 }
 
 // ---- HUD [code 0x23420, 0x23A94, 0x20D20, 0x21058, 0x219EC]: the game's fonts and pictures at the game's own places on its
@@ -1266,5 +1303,5 @@ addEventListener('keyup', e => { if (game || $('menu').hidden) return; const c =
   if (CHEATS[cheatBuf]) { CHEATS[cheatBuf](); play('CLICK'); flashCheat(cheatBuf); cheatBuf = ''; } });
 window.SCRGAME = () => game;
 window.SCRCH = { champBegin, champRace, enterStandings, standChoose, cdAct, CHEATS, CHEAT, LEAGUES, CH, get CHAMP() { return CHAMP; } };
-window.SCRTEST = { start: startGame, step, g: () => game, atDist, keys, respawn, groundAt };   // headless driving tests
+window.SCRTEST = { start: startGame, step, render: g => { render(g); drawHud(g); }, g: () => game, atDist, keys, respawn, groundAt };   // headless driving tests
 })();

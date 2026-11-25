@@ -53,7 +53,7 @@
 
 <canvas id="hudc" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3"></canvas>
 <div id="cheat" style="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:6;padding:6px 16px;border-radius:9px;background:#ff6a3d;color:#111;font:700 14px system-ui,sans-serif;letter-spacing:1px;opacity:0;transition:opacity .3s;pointer-events:none"></div>
-<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · A / Z gear up / down · C camera · M map size · P CD player (← → button · Enter press) · Esc end the race · R back to track</div>
+<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · A / Z gear up / down · C camera · M map size · V classic / enhanced graphics · 0–9 single enhancements · P CD player (← → button · Enter press) · Esc end the race · R back to track</div>
 <div id="menu">
   <h1>SCREAMER<small>DRIVE — rebuilt from the game's data and code</small></h1>
   <div class="panel">
@@ -68,11 +68,16 @@
         <option value="9" selected>9 rivals (as in the game)</option><option value="5">5 rivals</option><option value="0">none</option></select></div>
       <div><label for="selLaps">Laps</label><select id="selLaps">
         <option value="2">2 laps</option><option value="3" selected>3 laps</option><option value="5">5 laps</option><option value="1">1 lap</option></select></div>
-      <div><label for="selSnd">Sound</label><select id="selSnd"><option value="1" selected>on</option><option value="0">off</option></select></div>
-      <div><label for="selMus">Music</label><select id="selMus"><option value="1" selected>CD track of the circuit</option><option value="0">off</option></select></div>
+      <div><label for="selSnd">Sound</label><select id="selSnd"><option value="1">on</option><option value="0" selected>off</option></select></div>
+      <div><label for="selMus">Music</label><select id="selMus"><option value="1">CD track of the circuit</option><option value="0" selected>off</option></select></div>
       <div><label>Controls</label><button type="button" id="ctlBtn" style="width:100%;padding:7px;border-radius:7px;border:1px solid #ffffff22;background:#151a24;color:#e8edf5;cursor:pointer">set up…</button></div>
       <div><label for="selClock">Countdown clock</label><select id="selClock"><option value="1" selected>on (as in the game)</option><option value="0">off (the game's CLOCK cheat)</option></select></div>
     </div>
+    <div class="two">
+      <div><label for="selGfx">Graphics</label><select id="selGfx"><option value="1" selected>enhanced</option><option value="0">classic (as in the game)</option></select></div>
+      <div style="align-self:end;color:#9aa6b8;font-size:12px;padding-bottom:4px">In the race: V switches, 0–9 switch single items.</div>
+    </div>
+    <div id="gfxRows" style="display:grid;grid-template-columns:repeat(3,1fr);gap:0 10px"></div>
     <div id="ctl" hidden style="margin:8px 0;padding:10px;border:1px solid #ffffff22;border-radius:8px;font-size:13px">
       <div id="ctlRows" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px"></div>
       <div style="margin-top:8px;color:#9aa6b8">Click an action, then press a key, a pad button or move a stick. <span id="padStat"></span>
@@ -97,6 +102,6 @@
 <script src="viewer-core.js"></script>
 <script src="game-source.js"></script>
 <script src="extract.js"></script>
-<script src="boot.js" data-then="viewer-gl.js play.js"></script>
+<script src="boot.js" data-then="viewer-gl.js play-fx.js play.js"></script>
 </body>
 </html>
