@@ -52,7 +52,8 @@
 <img id="cock" alt="" hidden style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated">
 
 <canvas id="hudc" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3"></canvas>
-<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · A / Z gear up / down · C camera · M map size · P pause (CD player) · Esc end the race · R back to track</div>
+<div id="cheat" style="position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:6;padding:6px 16px;border-radius:9px;background:#ff6a3d;color:#111;font:700 14px system-ui,sans-serif;letter-spacing:1px;opacity:0;transition:opacity .3s;pointer-events:none"></div>
+<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · A / Z gear up / down · C camera · M map size · P CD player (← → button · Enter press) · Esc end the race · R back to track</div>
 <div id="menu">
   <h1>SCREAMER<small>DRIVE — rebuilt from the game's data and code</small></h1>
   <div class="panel">
@@ -60,7 +61,7 @@
       <div><label for="selTrack">Track</label><select id="selTrack"></select></div>
       <div><label for="selCar">Car</label><select id="selCar"></select></div>
       <div><label for="selMode">Game</label><select id="selMode">
-        <option value="race" selected>Race</option><option value="attack">Time Attack</option><option value="carnage">Cone Carnage</option><option value="slalom">Slalom</option></select></div>
+        <option value="race" selected>Race</option><option value="attack">Time Attack</option><option value="carnage">Cone Carnage</option><option value="slalom">Slalom</option><option value="champ">Championship</option></select></div>
       <div><label for="selDiff">Difficulty</label><select id="selDiff">
         <option value="A">Rookie</option><option value="B" selected>Normal</option><option value="C">Pro</option></select></div>
       <div><label for="selOpp">Opponents</label><select id="selOpp">
@@ -78,6 +79,7 @@
         <button type="button" id="ctlReset" style="margin-left:8px;padding:3px 10px;border-radius:6px;border:1px solid #ffffff22;background:#151a24;color:#e8edf5;cursor:pointer">game defaults</button></div>
     </div>
     <button class="go" id="go">DRIVE</button>
+    <button type="button" id="champResume" hidden style="width:100%;margin-top:8px;padding:9px;border-radius:9px;border:1px solid #ffffff22;background:#222a38;color:#e8edf5;cursor:pointer;font-weight:600">Resume championship</button>
     <div id="stat"></div>
     <div class="note"><b>Taken from the game's code:</b> engine and gearbox, launch wheelspin, brakes, steering, brake-drift, cornering
       slide and spin-out with the track's skid zones, four-wheel ground contact and the suspension wobble, the body-corner test at the
@@ -85,9 +87,9 @@
       obstacles, traffic, speech, cameras, field of view, sky placement, which sound is which, shadow, tyre smoke, the cockpit picture with
       its dials, the circuit's CD track, rivals hitting each other, crashing, leaning and steering round you, their engine sound, and the whole
       on-screen display (lap, position, clock, times, map, rev counter, start lights, result, PLAY AGAIN?).
-      <b>Games:</b> Race, Time Attack (beat your own ghost), Cone Carnage (each cone is a second), Slalom (each gate is worth seconds) - the last three are one lap, alone.
+      <b>Games:</b> Race, Time Attack (beat your own ghost), Cone Carnage (each cone is a second), Slalom (each gate is worth seconds) - the last three are one lap, alone; Championship (four leagues of six 3-lap races, points 9 / 7 / 5, qualify with 42 / 46 / 50 / 54 and a top-three finish each race; RESUME retries a lost race).
       <b>Keys:</b> arrows drive · A / Z gears · C camera · M map size · P pause (CD player; ← → change track) · Esc end the race · R back to track (not in the game).
-      A game pad works as soon as a button is pressed. <b>Simplified:</b> the cockpit picture is stretched to the window; the CD player only changes track.
+      A game pad works as soon as a button is pressed. <b>Cheats:</b> type a five-letter code in this menu — TAZOR, VTELO, ABURN, MONTY, JOINT, CLOCK, MIRRO, UPDOW (INVER names the reversed circuits, which are not built here). <b>Simplified:</b> the cockpit picture is stretched to the window; the CD player’s MU volume and the disc eject have no disc behind them.
       Not checked against the running game.</div>
   </div>
 </div>

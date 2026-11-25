@@ -307,7 +307,7 @@ const ease = (x, t, i, dt) => (x - t) * Math.pow(0.5 + 0.005 * i, 50 * dt) + t;
 const wrapPi = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
 const easeAng = (x, t, i, dt) => t + wrapPi(x - t) * Math.pow(0.5 + 0.005 * i, 50 * dt);
 
-let R, game = null, lastT = 0, acc = 0;
+let R, game = null, lastT = 0, acc = 0, cheatBuf = '';
 const keys = new Set();
 // ---- controls: six actions as in the game's CONTROLS.CFG (throttle, brake, left, right, gear up, gear down), each bound to a
 // key, a pad button or half of a pad axis. The game's own default gear keys are Alt and Ctrl; A and Z are used here because
@@ -349,9 +349,16 @@ addEventListener('keydown', e => { const k = e.code;
     if (k === 'Escape') g.sel = 1;
     if (k === 'Enter' || k === 'NumpadEnter' || k === 'Escape') { if (g.sel === 0) { const p = g.params; game = null; stopSounds(); startGame(...p); } else toMenu(); }
     return; }
-  if (g.paused) { if (k === 'KeyP' || k === 'Escape' || k === 'Enter') g.paused = false; if (k === 'ArrowRight') cdStep(g, 1); if (k === 'ArrowLeft') cdStep(g, -1); return; }
+  if (g.state === 'standings') { const s = g.stand, was = s.sel;
+    if (k === 'ArrowLeft' || k === 'ArrowUp') s.sel = Math.max(0, s.sel - 1);
+    else if (k === 'ArrowRight' || k === 'ArrowDown') s.sel = Math.min(s.opts.length - 1, s.sel + 1);
+    if (s.sel !== was) play('CLICK');
+    if (k === 'Enter' || k === 'NumpadEnter') standChoose(g);
+    else if (k === 'Escape') { s.sel = s.opts.length - 1; standChoose(g); }
+    return; }
+  if (g.paused) { cdKey(g, k); return; }                                 // the CD player grabs the keys while it is open
   if (k === 'Escape') { g.state = 'again'; g.sel = 0; return; }           // [code 0x212BE] Esc ends the race and brings up the question
-  if (k === 'KeyP') g.paused = true;                                     // [code 0x2124F] P stops the game and opens the CD player
+  if (k === 'KeyP') { g.paused = true; g.cd = g.cd || { sel: 0, mode: 0, disc: true, pressUntil: 0 }; }   // [code 0x2124F] P opens the CD player
   if (k === 'KeyM') g.mapZoom = (g.mapZoom + 1) % 4;                     // [code 0x2126D] M steps the map through off and three sizes
   if (k === 'KeyR') respawn(g); if (k === 'KeyC') g.camMode = (g.camMode + 1) % CAMS.length; });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -360,13 +367,13 @@ addEventListener('blur', () => keys.clear());
 
 
 // ---- sound: samples from SOUND.DAT; which effect is which comes from SFXSBASE.DTR (index order) and the calls in the code
-const SND = { on: true, a: {}, q: [], cur: null, quiet: 0, n: {}, opp: [], spot: [] };
+const SND = { on: true, a: {}, q: [], cur: null, quiet: 0, n: {}, opp: [], spot: [], vol: { CD: 14, FX: 31, MU: 16 } };   // [CD player] volumes 0..31; CD 14 = the old 0.45 music level
 const VOL = { SKIDFX: 0.5625, CRASH: 1, AUTOMOTO: 0.5, AUTOGALL: 0.617, WALLH1: 1, HIT_0: 1, DENTONE: 1, CLICK: 1 };   // [SFXSBASE.DTR] volume column / 0x7fff; nothing in the code changes them
 function snd(name, loop) { if (!SND.a[name]) { const a = new Audio(SCR.url('snd/' + name + '.wav')); a.loop = !!loop; a.preservesPitch = false; SND.a[name] = a; } return SND.a[name]; }
-function play(name, vol) { if (!SND.on) return null; try { const a = snd(name); a.currentTime = 0; a.volume = vol == null ? (VOL[name] || 0.9) : vol; a.play().catch(() => {}); return a; } catch (e) { return null; } }
+function play(name, vol) { if (!SND.on) return null; try { const a = snd(name); a.currentTime = 0; a.volume = (vol == null ? (VOL[name] || 0.9) : vol) * SND.vol.FX / 31; a.play().catch(() => {}); return a; } catch (e) { return null; } }
 function loopSnd(name, on, vol, rate) { const a = snd(name, true);
   if (!SND.on || !on) { if (!a.paused) a.pause(); return; }
-  a.volume = vol; if (rate) a.playbackRate = clamp(rate, 0.25, 4); if (a.paused) a.play().catch(() => {}); }
+  a.volume = vol * SND.vol.FX / 31; if (rate) a.playbackRate = clamp(rate, 0.25, 4); if (a.paused) a.play().catch(() => {}); }
 function stopSounds() { for (const k in SND.a) SND.a[k].pause(); for (const v of SND.opp) { v.a.pause(); v.o = null; } for (const a of SND.spot) a.pause(); SND.spot.length = 0; SND.q.length = 0; SND.cur = null; if (SND.music) { SND.music.pause(); SND.music = null; } }
 // [code] speech queue: a line plays when nothing is speaking and the silence has lasted its gap; smallest gap first; no duplicates
 const SPEECH_N = { CONES: 3, ALL: 3, CHECK: 1, LAP: 1, NEWLAP: 3, LEAD: 3, LOSLEA: 3, BAD: 3, HURRY: 3, NOTIME: 2, BEND: 3, CRASH: 3, WIN: 3, LOSE: 3, BACK: 2, STOP: 2, SKID: 2, HITCAR: 2, LAPPED: 1 };
@@ -391,13 +398,13 @@ function progOf(Mk, lap, i, x, z) { const n = Mk.length; if (!n) return 0; const
   return 100 * lap + i + (den ? num / den : 0); }
 
 // ---- race setup ---------------------------------------------------------------------------
-function startGame(trackIdx, carId, nOpp, nLaps, diff, mode) {
+function startGame(trackIdx, carId, nOpp, nLaps, diff, mode, champ) {
   const tr = M.tracks[trackIdx], car = M.cars.rows[carId];
   $('stat').textContent = 'loading ' + tr.name + '…';
   loadTrack(tr).then(data => {
     $('stat').textContent = 'building world…';
     setTimeout(() => {
-      try { build(data, tr, trackIdx, car, nOpp, nLaps, diff || 'B', mode || 'race'); }
+      try { build(data, tr, trackIdx, car, nOpp, nLaps, diff || 'B', mode || 'race', champ || null); }
       catch (e) { $('stat').textContent = 'error: ' + e.message; console.error(e); $('go').disabled = false; }
     }, 30);
   }).catch(e => { $('stat').textContent = 'error: ' + e.message; console.error(e); $('go').disabled = false; });
@@ -431,7 +438,89 @@ function ghostSpline(p0, p1, p2, p3, u) { const out = [0, 0, 0], d = Math.hypot(
   for (let k = 0; k < 3; k++) { const B = p1[k] + (la ? Math.trunc((p2[k] - p0[k]) * d / la) : 0), C = p2[k] + (lb ? Math.trunc((p1[k] - p3[k]) * d / lb) : 0);
     out[k] = Math.trunc((p2[k] - 3 * C + 3 * B - p1[k]) * u * u * u + (3 * C - 6 * B + 3 * p1[k]) * u * u + (3 * B - 3 * p1[k]) * u + p1[k]); }
   return out; }
-function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
+// ---- championship -------------------------------------------------------------------------
+// [code 0x1022BC, 0x1021F0, 0x29BAC, 0x293A8] four leagues, each the six circuits in order over three laps; places 1-3 score
+// 9 / 7 / 5; a league is won with 42 / 46 / 50 / 54 points and a top-three finish in every race; the Bullet league needs every race
+// won and gives the rivals car 12. A lost race is retried with RESUME. Progress is kept in the browser like the game's saved stage.
+const LEAGUES = [{ name: 'ROOKIE', table: 'A', need: 42 }, { name: 'AMATEUR', table: 'B', need: 46 }, { name: 'PRO', table: 'C', need: 50 }, { name: 'BULLET', table: 'D', need: 54, bullet: true }];
+const CH_PTS = [0, 9, 7, 5];                                             // [code 0x1021F0] points for places 1, 2, 3; 0 otherwise
+const CH = (() => {                                                      // CHAMP.TXT: strings in groups separated by '#', comment lines (*...) dropped
+  const t = (M.texts || []).find(t => t.name === 'CHAMP.TXT'), out = []; let cur = [];
+  for (const ln of (t ? t.text.split(/\r?\n/) : [])) { if (ln === '#') { out.push(cur.filter(Boolean)); cur = []; } else if (ln[0] !== '*') cur.push(ln); }
+  if (cur.length) out.push(cur.filter(Boolean)); return out;
+})();   // CH[4]=QUALIFY CH[5]=TOTAL SCORE CH[14..16]=promotion CH[18]=champion CH[19]=loser
+function loadChamp() { try { return JSON.parse(localStorage.getItem('screamer-champ') || 'null'); } catch (e) { return null; } }
+function saveChamp() { try { CHAMP ? localStorage.setItem('screamer-champ', JSON.stringify(CHAMP)) : localStorage.removeItem('screamer-champ'); } catch (e) {} }
+let CHAMP = loadChamp();
+function champBtn() { const b = $('champResume'); if (!b) return; if (CHAMP) { b.hidden = false; b.textContent = 'Resume championship — ' + LEAGUES[CHAMP.league].name + ' league, race ' + (CHAMP.race + 1); } else b.hidden = true; }
+function champBegin() { CHAMP = { league: 0, race: 0, points: 0, results: [] }; saveChamp(); champRace(); }
+function champRace() { const L = LEAGUES[CHAMP.league];                   // the race car is the one chosen in the menu; the league fixes track, rivals and laps
+  startGame(CHAMP.race, +$('selCar').value, 9, 3, L.table, 'race', { league: CHAMP.league, race: CHAMP.race, bullet: !!L.bullet, pointsBefore: CHAMP.points, results: CHAMP.results.slice(0, CHAMP.race) }); }
+function enterStandings(g) {                                             // [code 0x293A8] decide the outcome and the options after a championship race
+  const champ = g.champ, L = LEAGUES[champ.league], pos = g.finalPos || g.car.pos, score = CH_PTS[pos] || 0;
+  const results = champ.results.slice(0, champ.race); results[champ.race] = { trackIdx: g.params[0], pos, time: g.total, score, timeOut: g.timeOver };
+  const total = champ.pointsBefore + score, racesLeft = 5 - champ.race, maxReach = total + 9 * racesLeft;
+  const lost = pos >= 4 || g.timeOver || maxReach < L.need || (L.bullet && pos !== 1);
+  const lastRace = champ.race === 5, leagueDone = !lost && lastRace && total >= L.need, champion = leagueDone && champ.league === 3;
+  let opts, msg = null;
+  if (champion) { opts = ['FINISH']; msg = CH[18]; }
+  else if (leagueDone) { opts = ['CONTINUE', 'QUIT']; msg = CH[14 + champ.league]; }   // promotion message for this league
+  else if (lost) { opts = ['RESUME', 'QUIT']; msg = CH[19]; }
+  else opts = ['CONTINUE', 'QUIT'];
+  g.stand = { L, results, total, need: L.need, qualify: Math.max(0, L.need - total), lost, leagueDone, champion, opts, sel: 0, msg };
+  g.state = 'standings';
+}
+function standChoose(g) { const s = g.stand, champ = g.champ, opt = s.opts[s.sel];
+  if (opt === 'QUIT') { toMenu(); return; }
+  if (opt === 'FINISH') { CHAMP = null; saveChamp(); toMenu(); return; }
+  if (opt === 'RESUME') { game = null; stopSounds(); champRace(); return; }     // retry the same race, points unchanged
+  if (s.leagueDone) { CHAMP.league++; CHAMP.race = 0; CHAMP.points = 0; CHAMP.results = []; }   // promoted: next league from the start
+  else { CHAMP.points = s.total; CHAMP.results = s.results; CHAMP.race = champ.race + 1; }
+  saveChamp(); game = null; stopSounds(); champRace();
+}
+
+// ---- cheats -------------------------------------------------------------------------------
+// [code 0x289BC] typed in the menu, five letters, counted on key release; Q cannot be typed. Nine codes; the in-race ones set the
+// flag word 0x11D274 (MONTY / JOINT also clear the other three, as the game assigns the whole word).
+const CHEAT = { clock: false, mirror: false, updown: false, obst: 0 };
+const CHEATS = {
+  TAZOR() { if (![...$('selCar').options].some(o => +o.value === 12)) $('selCar').append(new Option('BULLET · automatic — 357 km/h', 12)); $('selCar').value = '12'; },   // Bullet selectable
+  VTELO() {},                                                           // all six circuits are already selectable in this reconstruction
+  INVER() {},                                                           // the twelve reversed circuits are not built here
+  ABURN() { if (![...$('selDiff').options].some(o => o.value === 'E')) $('selDiff').append(new Option('Afterburner', 'E')); $('selDiff').value = 'E'; },
+  MONTY() { CHEAT.obst = 1; CHEAT.clock = CHEAT.mirror = CHEAT.updown = false; },
+  JOINT() { CHEAT.obst = 2; CHEAT.clock = CHEAT.mirror = CHEAT.updown = false; },
+  CLOCK() { CHEAT.clock = !CHEAT.clock; },                               // xor 4: the clock stands still
+  MIRRO() { CHEAT.mirror = !CHEAT.mirror; },                            // xor 0x10: mirrored picture, reversed steering
+  UPDOW() { CHEAT.updown = !CHEAT.updown; },                            // xor 0x20: picture upside down
+};
+function flashCheat(name) { const e = $('cheat'); if (!e) return;
+  const d = { TAZOR: 'BULLET UNLOCKED', VTELO: 'ALL CIRCUITS', INVER: 'REVERSED CIRCUITS (not built)', ABURN: 'AFTERBURNER', MONTY: 'OBSTACLES I', JOINT: 'OBSTACLES II',
+    CLOCK: 'CLOCK ' + (CHEAT.clock ? 'OFF' : 'ON'), MIRRO: 'MIRROR ' + (CHEAT.mirror ? 'ON' : 'OFF'), UPDOW: 'UPSIDE DOWN ' + (CHEAT.updown ? 'ON' : 'OFF') };
+  e.textContent = name + ' — ' + (d[name] || ''); e.style.opacity = '1'; clearTimeout(e._t); e._t = setTimeout(() => { e.style.opacity = '0'; }, 1800); }
+// mirror / upside-down: flip every layer of the picture, as the game does
+function applyView(g) { const t = (g && g.mirror ? ' scaleX(-1)' : '') + (g && g.updown ? ' scaleY(-1)' : ''); for (const id of ['sky', 'cv', 'cock', 'hudc']) { const e = $(id); if (e) e.style.transform = t; } }
+
+// ---- CD player ----------------------------------------------------------------------------
+// [code 0x21338] seven buttons: play (close), eject, previous, next, volume -, volume +, MODE (which volume: CD / FX / MU).
+const CD_BTNS = ['play', 'eject', 'prev', 'next', 'vdn', 'vup', 'mode'];
+function cdKey(g, k) { const cd = g.cd;
+  if (k === 'KeyP' || k === 'Escape') { g.paused = false; return; }
+  if (k === 'ArrowLeft') { cd.sel = (cd.sel + 6) % 7; play('CLICK'); }
+  else if (k === 'ArrowRight') { cd.sel = (cd.sel + 1) % 7; play('CLICK'); }
+  else if (k === 'Enter' || k === 'NumpadEnter') { cd.pressUntil = performance.now() + 500; cdAct(g, CD_BTNS[cd.sel]); }
+}
+function cdAct(g, b) { const cd = g.cd;
+  if (b === 'play') { g.paused = false; return; }                        // play leaves the screen
+  if (b === 'eject') { cd.disc = !cd.disc; if (!cd.disc) { if (SND.music) SND.music.pause(); } else if (g.cdIdx >= 0 && $('selMus').value === '1') cdPlay(g); play('CLICK'); return; }
+  if (!cd.disc || !(M.cd || []).length) { play('CLICK'); return; }
+  if (b === 'prev') cdStep(g, -1); else if (b === 'next') cdStep(g, 1);
+  else if (b === 'mode') { cd.mode = (cd.mode + 1) % 3; play('CLICK'); }
+  else if (b === 'vdn' || b === 'vup') { const key = ['CD', 'FX', 'MU'][cd.mode]; SND.vol[key] = clamp(SND.vol[key] + (b === 'vup' ? 1 : -1), 0, 31);
+    if (key === 'CD' && SND.music) SND.music.volume = SND.vol.CD / 31; play('CLICK'); }
+}
+
+function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode, champ) {
   const special = mode !== 'race';
   if (special) { nOpp = 0; nLaps = 1; }                                  // [code 0x2A316, 0x12E18, 0x130A0, 0x13120] the three extra games: alone, one lap
   mirrorData(data.geo, data.td, data.models);
@@ -441,7 +530,8 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
   const ref = oppLines[0] || sampleLine({ knots: [[0,0,0,0,0,0,0,0,0,0,0]] });
   const marks = (data.td.markers || {})[tr.key] || [];
   const ai = (M.ai || []).find(a => a.track === tr.name && a.mode === diff) || (M.ai || []).find(a => a.track === tr.name) || { opp: [], trackdata: [0, 300, 40, 15] };
-  nOpp = Math.min(nOpp, ai.opp.length, Math.max(0, oppLines.length - 1));
+  const bullet = !!(champ && champ.bullet);                               // [code 0x14377] the Bullet league fills the grid with car 12
+  nOpp = Math.min(nOpp, bullet ? Math.max(0, oppLines.length - 1) : Math.min(ai.opp.length, Math.max(0, oppLines.length - 1)));
   const mesh = {}, modelMesh = nm => mesh[nm] || (mesh[nm] = R.carMesh(data.models[nm] || [], data.ts));
 
   // CARS.DTR: model, anim, maxspd, maxrpm, grip, accel, shiftmode, n_shifts, gear ratios
@@ -454,9 +544,9 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
   // [code 0x14310] rival cars: the car numbers in order from 0, leaving out the player's own (both paint schemes of each model)
   const opps = [], NC = M.cars.rows.length; let nextCar = 0;
   for (let i = 0; i < nOpp; i++) {
-    if (nextCar >= NC) nextCar = 0; if (nextCar === car.id) nextCar++; if (nextCar >= NC) nextCar = 0;
-    const oc = M.cars.rows.find(r => r.id === nextCar) || car; nextCar++;
-    const line = oppLines[i], row = ai.opp[i], nm = oc.vals[0], og = carGeom(data.models[nm]);
+    let oc; if (bullet) oc = M.cars.rows.find(r => r.id === 12) || car;
+    else { if (nextCar >= NC) nextCar = 0; if (nextCar === car.id) nextCar++; if (nextCar >= NC) nextCar = 0; oc = M.cars.rows.find(r => r.id === nextCar) || car; nextCar++; }
+    const line = oppLines[i], row = ai.opp[i] || ai.opp[ai.opp.length - 1] || [14000, 1000, 2000, 3500, 0.0003], nm = oc.vals[0], og = carGeom(data.models[nm]);
     const s = atDist(line, 0), gr = groundAt(world, s.p[0], s.p[2], null);
     opps.push({ line, mesh: modelMesh(nm), carId: oc.id, paint: (parseInt(oc.vals[1], 16) || 0) / 65536, cOffs: og.cOffs, cR: og.cR, top: +row[0], accel: +row[1], brakes: +row[2], skill: +row[3], sband: +row[4] || 0,
       state: 0, lap: 0, pg: 0, vPrev: 0, vy: 0, bn: 0, rP: 0, rY: 0, rR: 0, aP: 0, aY: 0, aR: 0, slide: 0, bRoll: 0, bPitch: 0, offSX: 0, offSZ: 0, active: true, rev: 0, dPl: 0, dPrev: 0,
@@ -465,7 +555,8 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
   }
 
   // obstacles [code 0x1517C]: one per knot of OST.SPL; the knot's third value picks the model (first column of OSTACLES)
-  const ostNames = tableRows(data.td, tr, 'OSTACLES').map(r => (r[0] || '').toUpperCase()), obst = [];
+  const obstCol = mode === 'race' ? CHEAT.obst : 0;                      // [cheat 0x289BC] MONTY / JOINT swap the obstacle model column in a normal race
+  const ostNames = tableRows(data.td, tr, 'OSTACLES').map(r => (r[obstCol] || r[0] || '').toUpperCase()), obst = [];
   // [code 0x1501C] which obstacles stand on the track depends on the game: cones for Cone Carnage, gate poles for Slalom
   for (const sp of data.td.splines[mode === 'carnage' ? 'CNG' : mode === 'slalom' ? 'SLA' : 'OST'] || []) for (const k of sp.knots) { const nm = ostNames[k[3]] || ostNames[0], objs = data.models[nm]; if (!objs) continue;
     const gr = groundAt(world, k[1], k[2], null); if (!gr) continue;
@@ -508,8 +599,8 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
     made: false, perfect: false, cones: 0, lastCones: 0, nGates: 0,
     bonus: +ai.trackdata[mode === 'carnage' || mode === 'slalom' ? 3 : 2] || 40,   // [code 0x194A0] the two cone games use the table's "carnage" seconds at checkpoints
     camHi: +ai.trackdata[1] || 300, timeLeft: 15,          // [code] countdown starts at 15 s
-    noClock: $('selClock').value === '0', state: 'countdown', lightT: 0, light: 0, lightSaid: -1, camMode: 1, time: 0, total: 0,
-    doneT: 0, timeOver: false, envGain: 0.008, spT: {}, hadLead: false, tick: 0, sel: 0, paused: false, mapZoom: 1, ndSpd: 0, ndRpm: 0, dial: dialRows(v[0]), pal: data.ts.pal, params: [trackIdx, car.id, nOpp, nLaps, diff, mode], cdIdx: -1,
+    noClock: $('selClock').value === '0' || CHEAT.clock, state: 'countdown', lightT: 0, light: 0, lightSaid: -1, camMode: 1, time: 0, total: 0,
+    doneT: 0, timeOver: false, envGain: 0.008, spT: {}, hadLead: false, tick: 0, sel: 0, paused: false, mapZoom: 1, ndSpd: 0, ndRpm: 0, dial: dialRows(v[0]), pal: data.ts.pal, params: [trackIdx, car.id, nOpp, nLaps, diff, mode, champ], cdIdx: -1, champ, mirror: CHEAT.mirror, updown: CHEAT.updown, obstCol,
     cam: { x: c.x - Math.cos(c.h) * 1700, y: c.y + 500, z: c.z + Math.sin(c.h) * 1700, yaw: c.h, pitch: -0.12, roll: 0 } };
   game = g; acc = 0; lastT = performance.now(); SND.q.length = 0; SND.quiet = 0.7; SND.cur = null; SND.curBase = null;
   $('menu').hidden = true; $('hudc').hidden = false; HUD.tint = {};
@@ -521,15 +612,16 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode) {
   if (SND.music) { SND.music.pause(); SND.music = null; }
   g.cdIdx = cd ? M.cd.indexOf(cd) : -1; if (cd && $('selMus').value === '1') cdPlay(g);
 
+  applyView(g);
   requestAnimationFrame(loop);
 }
 
 // [code 0x1376C] CARS.DTR, list COCKnnH: needle length and first gear picture, the two needle pivots (in 320 x 200 steps), a place for each gear lamp
 function dialRows(model) { const t = (M.tables || []).find(t => t.name === 'CARS.DTR'), s = t && (t.sections || []).find(s => s.name === 'COCK' + (model.match(/\d\d$/) || ['00'])[0] + 'H');
   return s ? s.rows.map(r => r.v.map(Number)) : null; }
-function toMenu() { if (!game) return; game = null; stopSounds();
+function toMenu() { if (!game) return; game = null; stopSounds(); applyView(null);
   for (const id of ['hudc', 'help', 'cock']) $(id).hidden = true; $('menu').hidden = false;
-  $('stat').textContent = ''; $('go').disabled = false; }
+  $('stat').textContent = ''; $('go').disabled = false; champBtn(); }
 
 // put the car back on the racing line at its current progress (not part of the game)
 function respawn(g) { const c = g.car, sm = atDist(g.ref, g.ref.len[c.idx] || 0);
@@ -543,7 +635,7 @@ function loop(now) {
   if (game._manual) { requestAnimationFrame(loop); return; }            // headless tests call step() themselves
   const fdt = Math.min(0.1, Math.max(0, (now - lastT) / 1000)); acc += fdt; lastT = now;
   const g = game;
-  if (g.paused || g.state === 'again') acc = 0;                           // [code] the CD player and the question both stop the game
+  if (g.paused || g.state === 'again' || g.state === 'standings') acc = 0;   // [code] the CD player, the question and the standings all stop the game
   else { let n = 0; while (acc >= TICK && n++ < 6) { step(g, TICK); acc -= TICK; if (game !== g) return; } }
   render(g); drawHud(g); sounds(g, fdt); speech(fdt);
   requestAnimationFrame(loop);
@@ -555,7 +647,7 @@ function readInput(g) {
   if (live) { if (up && !g.wasUp) c.shiftReq = 1; if (down && !g.wasDown) c.shiftReq = -1; } g.wasUp = up; g.wasDown = down;
   return { thr: live || g.state === 'countdown' ? ctl('thr', p) : 0,
     brk: g.state === 'done' || (g.state === 'race' && g.timeLeft <= 0) ? 1 : (live ? ctl('brk', p) : 0),
-    steer: live ? ctl('left', p) - ctl('right', p) : 0, live };
+    steer: live ? (g.mirror ? -1 : 1) * (ctl('left', p) - ctl('right', p)) : 0, live };
 }
 
 function step(g, dt) {
@@ -568,7 +660,7 @@ function step(g, dt) {
     g.light = idx >= 4 ? -1 : idx; }
   g.ndSpd = ease(g.ndSpd, c.v / c.MAXSPD, 0x5a, dt); g.ndRpm = ease(g.ndRpm, Math.min(1, c.rpm / c.MAXRPM), 0x5a, dt);   // [code 0x2373E] dial needles lag a little
   if (g.state === 'done') { g.doneT += dt;                               // [code 0x210EC] the result stays 5 s, and until the voice has finished
-    if (g.doneT >= 5 && !(SND.cur && !SND.cur.ended && !SND.cur.paused) && !SND.q.length) { g.state = 'again'; g.sel = 0; } }
+    if (g.doneT >= 5 && !(SND.cur && !SND.cur.ended && !SND.cur.paused) && !SND.q.length) { if (g.champ) enterStandings(g); else { g.state = 'again'; g.sel = 0; } } }
   drive(g, c, dt, inp);
   if (g.state !== 'countdown') { tickOpponents(g, dt); modeRules(g, c); tickObstacles(g, c, dt); markers(g, c); }
   for (const t of g.traffic) { if (Math.abs(t.x - c.x) >= 52000 || Math.abs(t.z - c.z) >= 52000) continue;   // [code 0x20954] it only moves near the player
@@ -1036,10 +1128,10 @@ function drawHud(g) {
   let sh = asp >= 4 / 3 ? (H * 4 / 3) / 640 : W / 640, sv = asp >= 4 / 3 ? H / 400 : sh * 1.2;
   if (cockpit) { sh = W / 640; sv = H / 400; }                           // the cockpit picture is stretched over the window, so its dials are too
   const OX = { l: 0, c: (W - 640 * sh) / 2, r: W - 640 * sh }, OY = { t: 0, m: (H - 400 * sv) / 2, b: H - 400 * sv };
-  const text = (fi, col, X, Y, str, ax, ay, fixed) => { const f = HUD.fonts[fi], sheet = fontSheet(fi, col, g.pal); if (!sheet) return;
+  const text = (fi, col, X, Y, str, ax, ay, fixed, sc = 1) => { const f = HUD.fonts[fi], sheet = fontSheet(fi, col, g.pal); if (!sheet) return;
     const cw = f.w / 16; let px = X;
     for (const ch of String(str)) { const gi = ch.charCodeAt(0) - f.first; if (gi < 0 || gi >= f.widths.length) continue; const w = f.widths[gi], dx = fixed ? px + ((f.cell - w - 1) >> 1) : px;
-      x.drawImage(sheet, (gi % 16) * cw + 1, ((gi / 16) | 0) * (f.height + 2) + 1, w, f.height, OX[ax] + dx * sh, OY[ay] + Y * sv, w * sh, f.height * sv); px += fixed ? f.cell : w + 1; } };
+      x.drawImage(sheet, (gi % 16) * cw + 1, ((gi / 16) | 0) * (f.height + 2) + 1, w, f.height, OX[ax] + dx * sh, OY[ay] + Y * sv, w * sh * sc, f.height * sv * sc); px += (fixed ? f.cell : w + 1) * sc; } };
   const centre = (fi, col, Y, str) => text(fi, col, 320 - hudWidth(fi, str) / 2, Y, str, 'c', 'm');     // [code 0x2E7CC]
   const sprite = (n, X, Y, ax, ay) => { const e = HUD.spr[n]; if (e && e.img.complete && e.img.naturalWidth) x.drawImage(e.img, OX[ax] + (X + e.off[0]) * sh, OY[ay] + (Y + e.off[1]) * sv, e.w * sh, e.h * sv); };
   const dark = (X, Y, w, h, ax, ay) => { x.fillStyle = 'rgba(0,0,0,0.3)'; x.fillRect(OX[ax] + X * sh, OY[ay] + Y * sv, w * sh, h * sv); };
@@ -1052,6 +1144,23 @@ function drawHud(g) {
   const needle = (cx, cy, L, val, col, ax, ay) => { const a = val - 2, tx = cx + Math.sin(a) * L, ty = cy - Math.cos(a) * L; x.strokeStyle = palCol(col); x.lineWidth = Math.max(1.5, sv); x.beginPath();
     for (const o of [null, Math.PI / 2, -Math.PI / 2]) { x.moveTo(OX[ax] + (cx + (o == null ? 0 : Math.sin(a + o))) * sh, OY[ay] + (cy - (o == null ? 0 : Math.cos(a + o))) * sv); x.lineTo(OX[ax] + tx * sh, OY[ay] + ty * sv); }
     x.stroke(); };
+  if (g.state === 'standings') {                                         // [code 0x2CF68] the championship standings: a screen of its own, not an overlay
+    const s = g.stand, blink = (performance.now() / 160 | 0) & 1;        // font 0 is the only HUD font with letters, so the whole screen is drawn in it, scaled
+    const SC = 0.42, cen = (col, Y, str, sc) => text(0, col, 320 - hudWidth(0, str) * sc / 2, Y, str, 'c', 'm', false, sc);
+    x.fillStyle = '#05070c'; x.fillRect(0, 0, W, H);
+    cen(2, 22, s.L.name + ' LEAGUE', 0.8);
+    const cols = [['TRACK', 40], ['POS', 300], ['TIME', 390], ['SCORE', 540]];   // x 56 / 176 / 340 / 492 in the game
+    for (const [t, cx] of cols) text(0, 5, cx, 86, t, 'c', 'm', false, SC);
+    s.results.forEach((r, i) => { const y = 112 + 22 * i;
+      text(0, 2, cols[0][1], y, (r.trackIdx + 1) + ' ' + (M.tracks[r.trackIdx] ? M.tracks[r.trackIdx].name : '').slice(0, 10), 'c', 'm', false, SC);
+      text(0, 2, cols[1][1], y, r.timeOut ? 'OUT' : (HUD.txt[r.pos] || String(r.pos)), 'c', 'm', false, SC);
+      text(0, 2, cols[2][1], y, hms(r.time), 'c', 'm', false, SC); text(0, 2, cols[3][1], y, String(r.score), 'c', 'm', false, SC); });
+    text(0, 5, cols[0][1], 258, (CH[5] && CH[5][0] || 'TOTAL SCORE') + '  ' + s.total, 'c', 'm', false, SC);
+    text(0, 5, cols[2][1], 258, (CH[4] && CH[4][0] || 'QUALIFY') + ' ' + s.qualify, 'c', 'm', false, SC);
+    if (s.msg) s.msg.forEach((m, i) => cen(s.lost ? 14 : 2, 288 + 20 * i, m, SC));
+    let bw = s.opts.reduce((w, o) => w + hudWidth(0, o) * 0.7 + 40, 0) - 40, bx = 320 - bw / 2;
+    s.opts.forEach((o, i) => { text(0, i === s.sel && blink ? 2 : 14, bx, 360, o, 'c', 'm', false, 0.7); bx += hudWidth(0, o) * 0.7 + 40; });
+    return; }
   overlay(HUD.let);                                                      // [code 0x236B6] the labels: LAP, POSITION, TOTAL, LAP TIME, BEST LAP
   if (cockpit) { const D = g.dial;                                       // [code 0x236FC] dashboard: speed needle 234 degrees at maxspd, revs 207 at maxrpm, a lamp for the gear
     if (D) { needle(D[1][0] * 2, D[1][1] * 2, D[0][0] * 2, g.ndSpd * 4.08407, 255, 'l', 't'); needle(D[2][0] * 2, D[2][1] * 2, D[0][0] * 2, g.ndRpm * 3.61283, 255, 'l', 't');
@@ -1084,10 +1193,20 @@ function drawHud(g) {
       if (g.perfect) centre(0, 2, 240, HUD.txt[15] || 'PERFECT!'); }
     else { if (g.finalPos === 1) centre(0, 2, 124, HUD.txt[11] || 'GREAT!');
       centre(0, 2, 180, (HUD.txt[g.finalPos] || g.finalPos) + ' ' + (HUD.txt[0] || 'POSITION')); centre(0, 2, 240, hms(g.total)); } }
-  if (g.paused) {                                                        // [code 0x21338] the CD player: the picture behind is darkened twice
+  if (g.paused) {                                                        // [code 0x21338] the CD player: the picture behind is darkened twice, then CDFRONT
+    const cd = g.cd || (g.cd = { sel: 0, mode: 0, disc: true, pressUntil: 0 });
     x.fillStyle = 'rgba(0,0,0,0.3)'; x.fillRect(0, 0, W, H); x.fillRect(0, 0, W, H);
-    if (HUD.cd && HUD.cd.complete) x.drawImage(HUD.cd, OX.c, OY.m, 640 * sh, 400 * sv);
-    if (g.cdIdx >= 0) { const nm = 'TRACK ' + (g.cdIdx + 2); text(5, 3, 128, 138, nm, 'c', 'm'); } }      // [code 0x23E44] the display line of the player
+    if (HUD.cd && HUD.cd.complete && HUD.cd.naturalWidth) overlay(HUD.cd);
+    const nTr = (M.cd || []).length, cur = g.cdIdx < 0 ? 0 : g.cdIdx, blink = (performance.now() / 300 | 0) & 1;
+    for (let i = 0; i < nTr; i++) { const tx = 128 + 26 * (i % 7), ty = 156 + (i < 7 ? 0 : 14); text(5, i === cur ? (blink ? 3 : 7) : 5, tx, ty, String(i + 2), 'c', 'm'); }   // [code 0x23E44] track numbers, the current one blinking
+    const msg = !nTr ? (HUD.txt[16] || 'NO DISK') : !cd.disc ? (HUD.txt[18] || 'PLEASE INSERT DISK') : 'TRACK ' + (cur + 2) + '   ' + ['CD', 'FX', 'MU'][cd.mode];
+    text(5, 3, 128, 138, msg, 'c', 'm');                                 // [code] the message line at (128,140)
+    if (cd.disc && nTr) { const lv = SND.vol[['CD', 'FX', 'MU'][cd.mode]]; x.strokeStyle = palCol(255); x.lineWidth = Math.max(1, sh);   // the volume: up to 31 lines from x 170
+      for (let i = 0; i < lv; i++) { const vx = OX.c + (170 + i * 2) * sh; x.beginPath(); x.moveTo(vx, OY.m + 176 * sv); x.lineTo(vx, OY.m + 186 * sv); x.stroke(); } }
+    const bx = [118, 166, 226, 274, 326, 350, 434], pressed = performance.now() < cd.pressUntil;   // [code] the seven buttons along y 194
+    const mx = OX.c + (bx[cd.sel] + 8) * sh, my = OY.m + (pressed ? 206 : 190) * sv;
+    x.fillStyle = pressed ? palCol(255) : '#ff6a3d'; x.beginPath(); x.moveTo(mx, my); x.lineTo(mx - 6 * sh, my - 8 * sv); x.lineTo(mx + 6 * sh, my - 8 * sv); x.closePath(); x.fill();
+    const labels = ['PLAY', 'EJECT', 'PREV', 'NEXT', 'VOL-', 'VOL+', 'MODE']; text(3, 5, 320 - hudWidth(3, labels[cd.sel]) / 2, 214, labels[cd.sel], 'c', 'm'); }
   if (g.state === 'again') {                                             // [code 0x219EC] darkened three times, then the question
     x.fillStyle = 'rgba(0,0,0,0.3)'; for (let i = 0; i < 3; i++) x.fillRect(0, 0, W, H);
     const blink = (performance.now() / 160 | 0) & 1;
@@ -1095,7 +1214,7 @@ function drawHud(g) {
 }
 // CD player: the circuit's tune, or another track with the arrow keys while paused
 function cdPlay(g) { if (SND.music) { SND.music.pause(); SND.music = null; } const cd = M.cd[g.cdIdx]; if (!cd || !SND.on) return;
-  SND.music = new Audio(SCR.url(cd.src)); SND.music.loop = true; SND.music.volume = 0.45; SND.music.play().catch(() => {}); }
+  SND.music = new Audio(SCR.url(cd.src)); SND.music.loop = true; SND.music.volume = SND.vol.CD / 31; SND.music.play().catch(() => {}); }
 function cdStep(g, d) { const n = (M.cd || []).length; if (!n) return; g.cdIdx = ((g.cdIdx < 0 ? 0 : g.cdIdx + d) % n + n) % n; play('CLICK'); cdPlay(g); }
 
 function sounds(g, fdt) {
@@ -1135,8 +1254,17 @@ hudInit();
 $('ctlBtn').onclick = () => { $('ctl').hidden = !$('ctl').hidden; ctlPanel(); };
 $('ctlReset').onclick = () => { BIND = JSON.parse(JSON.stringify(DEF_BIND)); try { localStorage.removeItem('screamer-controls'); } catch (e) {} rebinding = null; ctlPanel(); };
 $('go').onclick = () => { $('go').disabled = true; SND.on = $('selSnd').value === '1';
-  startGame(+$('selTrack').value, +$('selCar').value, +$('selOpp').value, +$('selLaps').value, $('selDiff').value, $('selMode').value); };
-$('selMode').onchange = () => { const sp = $('selMode').value !== 'race'; $('selOpp').disabled = sp; $('selLaps').disabled = sp; };
+  if ($('selMode').value === 'champ') champBegin();
+  else startGame(+$('selTrack').value, +$('selCar').value, +$('selOpp').value, +$('selLaps').value, $('selDiff').value, $('selMode').value); };
+$('selMode').onchange = () => { const v = $('selMode').value, sp = v !== 'race' && v !== 'champ', ch = v === 'champ';
+  $('selOpp').disabled = sp || ch; $('selLaps').disabled = sp || ch; $('selTrack').disabled = ch; $('selDiff').disabled = ch; };
+if ($('champResume')) $('champResume').onclick = () => { if (CHAMP) { SND.on = $('selSnd').value === '1'; champRace(); } };
+champBtn();
+// [cheat 0x289BC] five-letter codes typed in the menu; letters count on key release, Q cannot be typed
+addEventListener('keyup', e => { if (game || $('menu').hidden) return; const c = e.key && e.key.length === 1 ? e.key.toUpperCase() : '';
+  if (!/[A-Z]/.test(c) || c === 'Q') return; cheatBuf = (cheatBuf + c).slice(-5);
+  if (CHEATS[cheatBuf]) { CHEATS[cheatBuf](); play('CLICK'); flashCheat(cheatBuf); cheatBuf = ''; } });
 window.SCRGAME = () => game;
+window.SCRCH = { champBegin, champRace, enterStandings, standChoose, cdAct, CHEATS, CHEAT, LEAGUES, CH, get CHAMP() { return CHAMP; } };
 window.SCRTEST = { start: startGame, step, g: () => game, atDist, keys, respawn, groundAt };   // headless driving tests
 })();

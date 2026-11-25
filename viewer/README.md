@@ -103,6 +103,18 @@ start lights sprite 0–3, one step every 2 s, green starts the race (0x20D20); 
 `PLAY AGAIN?` over a frame darkened three times (0x219EC) — Esc leads there too (0x212BE); P opens the CD player over a frame darkened
 twice (0x21338). Text pixels are the font's 4-bit value + 16 × colour number in the track palette (0x25020).
 
+Game modes and extras (all from the code): **Race**, **Time Attack** (ghost), **Cone Carnage**, **Slalom**, and the
+**Championship** — four leagues (ROOKIE / AMATEUR / PRO / BULLET) of the six circuits in order over three laps, places 1–3 scoring
+9 / 7 / 5, a league won with 42 / 46 / 50 / 54 points and a top-three finish in every race; in the Bullet league every rival drives
+car 12 and each race must be won. A lost race is retried with RESUME; progress is kept in the browser (`screamer-champ`) and the menu
+offers to resume it (0x1022BC, 0x1021F0, 0x29BAC, 0x293A8, 0x2CF68). The standings screen, promotion and champion messages use
+`CHAMP.TXT`. **Cheats** are the nine five-letter codes typed in the menu (0x289BC): TAZOR, VTELO, INVER, ABURN, MONTY, JOINT, CLOCK,
+MIRRO, UPDOW — CLOCK stops the clock, MIRRO mirrors the picture and reverses the steering, UPDOW turns it upside down, MONTY / JOINT
+pick the obstacle column and clear the other three. The **CD player** (P) has its seven buttons (play, eject, previous, next,
+volume −, volume +, MODE over CD / FX / MU), the disc messages and the track list, and fades the other sound while it is open
+(0x21338). Simplifications: the reversed circuits (INVER) are not built; the CD player's MU volume and the empty-disc eject have no
+disc behind them; the cockpit picture is stretched to the window.
+
 Race order (0x20428): progress = 100 × lap + last marker + whole 20-unit steps towards the next marker (0x1821C, 0x195B7, 0x1DEEA);
 once the clock runs the player swaps place with the first rival whose order disagrees, one swap per frame; rivals never swap among
 themselves. Speech (0x242BC, 0x247FC, 0x24880): event table 0x101FB4; BACK every 5 s while within 45° of backwards, STOP every 8 s
@@ -220,9 +232,12 @@ replay slot (shown as `R`), 5–9 = game mode. Only normal races record; Time At
 difficulty, +0x14 lap index, +0x434 intro track, +0x438 speech, +0x43C music, +0x458 tracks seen. Unlocks come only from the
 championship: stages 12 / 25 / 38 open tracks 4–6; the final win sets the Bullet, all reversed tracks and difficulty 3.
 
-## More traced behaviour (not rebuilt)
+## More traced behaviour
 
-**Championship.** Stage table 0x1022BC: 53 records of 44 bytes `{kind, difficulty | threshold, track | league | unlock, message,
+*Championship, cheats and the CD player are now rebuilt in `play.html` (see below). Controls, replays and network play are documented only.*
+
+
+**Championship** (rebuilt in `play.html`). Stage table 0x1022BC: 53 records of 44 bytes `{kind, difficulty | threshold, track | league | unlock, message,
 next, fail, picture[12], race number, font}`; kinds 0 race, 1 promotion, 2 ending, 3 standings. Four leagues (ROOKIE, AMATEUR, PRO,
 BULLET = rival tables A–D), each the six circuits in order, 3 laps, never reversed. Points 0x1021F0: 9 / 7 / 5 for places 1–3, else
 0. After a race (0x29BAC) the best still reachable total is checked against the league's threshold 42 / 46 / 50 / 54. On the standings
@@ -233,13 +248,13 @@ screen 0x2CF68: league name, columns TRACK / POS / TIME / SCORE at x 56 / 176 / 
 to 1 / 2 / 3; the final stage 51 sets the Bullet, track count 9 (all reversed tracks) and difficulty 3. The save file is written
 before and right after each race, i.e. before the stage is advanced — a result reaches the disk with the next save.
 
-**Cheats** (0x289BC, menu only; names from `MENU.DTR`, records at 0x102E04 `{name, pointer, value, xor flag}`). Letters count on key
+**Cheats** (rebuilt in `play.html`; 0x289BC, menu only; names from `MENU.DTR`, records at 0x102E04 `{name, pointer, value, xor flag}`). Letters count on key
 release; five matching letters fire the cheat and play menu sound 8; Q cannot be typed. TAZOR: Bullet selectable. VTELO: six tracks.
 INVER: twelve tracks (reversed ones). ABURN: difficulty AFTERBURNER. MONTY / JOINT: obstacle model column 1 / 2 of `OSTACLES` (they
 assign the whole flag word 0x11D274 and so clear the next three). CLOCK (xor 4): the clock stands still. MIRRO (xor 0x10): mirrored
 picture, steering reversed. UPDOW (xor 0x20): picture upside down. The unlock cheats are not saved.
 
-**CD player** (key P, 0x21338; not in network play). Frame darkened twice, overlay `CDFRONT`; all sound fades out while it is open.
+**CD player** (rebuilt in `play.html`; key P, 0x21338; not in network play). Frame darkened twice, overlay `CDFRONT`; all sound fades out while it is open.
 Seven buttons along y 194, only the selected one drawn (Left / Right move, Enter presses for 0.5 s): play (118; leaves the screen),
 eject (166), previous (226), next (274), volume − and + (334), MODE (434; which volume is set: CD, FX, MU). Track numbers in font 5 at
 (128 + 26·k, 156 / 170), the current one blinking; the volume as up to 31 lines from x 170; messages NO DISK / PLEASE EJECT DISK /
