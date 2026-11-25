@@ -65,13 +65,14 @@ Music needs a CD image with its `.cue` file.
 | P | Pause and CD player |
 | R | Put the car back on the track |
 | V | Switch between enhanced and classic graphics |
-| 1–9, 0 | Switch single graphics enhancements on or off |
+| 1–9, 0, G | Switch single graphics enhancements on or off (G = real reflections) |
 | Esc | End the race |
 
 Driving keys can be changed under **Controls** in the menu. A game pad works as soon as you press one of its buttons.
 
-Classic graphics follow the original's drawing. Enhanced graphics add things it did not have, such as skid marks, different light on each circuit and
-smoother textures. They do not affect the driving. If the picture stutters, try classic, or switch off single items.
+Classic graphics follow the original's drawing. Enhanced graphics add things it did not have, such as skid marks, different light on each circuit,
+smoother textures and real reflections in the car windows (press **G**) — the surroundings, mirrored live in the glass, in place of the game's fixed
+reflection picture. They do not affect the driving. If the picture stutters, try classic, or switch off single items.
 
 ## Use your own cars and circuits in the original game
 

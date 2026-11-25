@@ -15,6 +15,8 @@ function persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2); return [t/asp,
 function lookAt(e, c, u) { const z = norm(sub(e, c)), x = norm(cross(u, z)), y = cross(z, x);
   return [x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]; }
 function mul(a, b) { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c*4+r] = a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3]; return o; }
+// the six cube-map face directions and up vectors (GL order +X -X +Y -Y +Z -Z), for the reflection probe
+const PROBE_FACES = [{ d: [1,0,0], u: [0,-1,0] }, { d: [-1,0,0], u: [0,-1,0] }, { d: [0,1,0], u: [0,0,1] }, { d: [0,-1,0], u: [0,0,-1] }, { d: [0,0,1], u: [0,-1,0] }, { d: [0,0,-1], u: [0,-1,0] }];
 
 // ---- data loading --------------------------------------------------------------------------
 function loadTrack(tr) {
@@ -371,12 +373,12 @@ function gfxSet(k, v) { FX.S[k] = v; FX.save(); gfxPanel(); }
 function gfxToast(text) { const e = $('cheat'); e.textContent = text; e.style.opacity = '1'; clearTimeout(e._t); e._t = setTimeout(() => { e.style.opacity = '0'; }, 1800); }
 function gfxKey(k) {
   if (k === 'KeyV') { gfxSet('on', !FX.S.on); gfxToast('Graphics: ' + (FX.S.on ? 'enhanced' : 'classic')); return true; }
-  const m = /^Digit([0-9])$/.exec(k), it = m && FX.LIST[(+m[1] + 9) % 10]; if (!it) return false;
+  const m = /^Digit([0-9])$/.exec(k), it = m ? FX.LIST[(+m[1] + 9) % 10] : k === 'KeyG' ? FX.LIST.find(x => x[0] === 'glass') : null; if (!it) return false;
   if (!FX.S.on) { gfxToast('Press V for enhanced graphics first'); return true; }
-  gfxSet(it[0], !FX.S[it[0]]); gfxToast(m[1] + ' · ' + it[1] + ': ' + (FX.S[it[0]] ? 'on' : 'off')); return true; }
+  gfxSet(it[0], !FX.S[it[0]]); gfxToast((m ? m[1] : 'G') + ' · ' + it[1] + ': ' + (FX.S[it[0]] ? 'on' : 'off')); return true; }
 function gfxPanel() { $('selGfx').value = FX.S.on ? '1' : '0'; const box = $('gfxRows'); box.replaceChildren();
   FX.LIST.forEach(([k, name], i) => { const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = FX.S[k]; c.disabled = !FX.S.on; c.onchange = () => gfxSet(k, c.checked);
-    l.append(c, ' ' + (i + 1) % 10 + ' · ' + name); box.append(l); }); }
+    l.append(c, ' ' + (k === 'glass' ? 'G' : (i + 1) % 10) + ' · ' + name); box.append(l); }); }
 $('selGfx').onchange = () => gfxSet('on', $('selGfx').value === '1'); gfxPanel();
 addEventListener('blur', () => keys.clear());
 
@@ -619,6 +621,7 @@ function build(data, tr, trackIdx, car, nOpp, nLaps, diff, mode, champ) {
     doneT: 0, timeOver: false, envGain: 0.008, spT: {}, hadLead: false, tick: 0, sel: 0, paused: false, mapZoom: 1, ndSpd: 0, ndRpm: 0, dial: dialRows(v[0]), pal: data.ts.pal, params: [trackIdx, car.id, nOpp, nLaps, diff, mode, champ], cdIdx: -1, champ, mirror: CHEAT.mirror, updown: CHEAT.updown, obstCol,
     cam: { x: c.x - Math.cos(c.h) * 1700, y: c.y + 500, z: c.z + Math.sin(c.h) * 1700, yaw: c.h, pitch: -0.12, roll: 0 } };
   g.fx = FX.fresh(); g.gfxLight = FX.LIGHTS[tr.key] || FX.DEFAULT; g.shadow.decal = true; for (const m of [g.playerMesh, g.ghostMesh, ...opps.map(o => o.mesh)]) if (m) m.car = true;
+  if (g.playerMesh) g.playerMesh.player = true;                          // the probe reflects everything but the player's own car
   g.lamps = FX.lamps(data.models[v[0]], data.ts); for (const o of opps) o.lamps = FX.lamps(data.models[(M.cars.rows.find(r => r.id === o.carId) || car).vals[0]], data.ts);
   game = g; acc = 0; lastT = performance.now(); SND.q.length = 0; SND.quiet = 0.7; SND.cur = null; SND.curBase = null;
   $('menu').hidden = true; $('hudc').hidden = false; HUD.tint = {};
@@ -1131,7 +1134,11 @@ function render(g) {
   const dp = $('cv').width / W, dpy = $('cv').height / H, cpr = [view[0], view[4], view[8]], cup = [view[1], view[5], view[9]], own = cones.pop();
   cones.sort((a, b) => Math.hypot(a.p[0] - cm.x, a.p[2] - cm.z) - Math.hypot(b.p[0] - cm.x, b.p[2] - cm.z)); if (own) cones.unshift(own);
   const quadsAt = FX.quads(g, R.fx, eye, cpr, cup, glow);
-  R.fx.flush({ near: incar ? 30 : 60, view, mul, eye, light: g.gfxLight, lights: cones, quadsAt,
+  // [enhanced] real reflections: six 90° views from the car for the cube probe (window height; the whole scene, near to far)
+  let probe = null;
+  if (FX.has('glass')) { const pc = [c.x, c.y + c.susp + 300, c.z], pp = persp(Math.PI / 2, 1, 80, 1200000);
+    probe = { center: pc, mvp: PROBE_FACES.map(F => mul(pp, lookAt(pc, [pc[0] + F.d[0], pc[1] + F.d[1], pc[2] + F.d[2]], F.u))) }; }
+  R.fx.flush({ near: incar ? 30 : 60, view, mul, eye, light: g.gfxLight, lights: cones, quadsAt, probe,
     proj: (n, f) => { const p = persp(fovY, asp, n, f); p[9] = -vOff; return p; },
     sky: { res: [W * dp, H * dpy], mid: [W * dp / 2, (H / 2 - vOff * H / 2) * dpy], size: [1024 * sh * dp, 512 * sv * dpy], pos: [skyX * dp, skyY * dpy], roll: cm.roll } });
 }

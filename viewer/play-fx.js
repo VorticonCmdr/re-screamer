@@ -4,7 +4,8 @@
 (function () {
 'use strict';
 const LIST = [['filter', 'Texture filtering'], ['depth', 'Depth precision'], ['sky', 'WebGL sky'], ['order', 'Transparency order'], ['smoke', 'World smoke'],
-  ['skid', 'Skid marks'], ['speed', 'Sense of speed'], ['light', 'Track lighting'], ['night', 'Night lights'], ['lane', 'Smooth lane changes']];
+  ['skid', 'Skid marks'], ['speed', 'Sense of speed'], ['light', 'Track lighting'], ['night', 'Night lights'], ['lane', 'Smooth lane changes'],
+  ['glass', 'Real reflections']];
 // ---- switches: one for everything and one per feature, kept in the browser
 const S = { on: true }; for (const [k] of LIST) S[k] = true;
 if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) S.speed = false;
@@ -34,14 +35,23 @@ function create(gl, loc) {
     const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n); return { p, u }; }
 
   const mesh = program(`#version 300 es
-    in vec3 aPos; in vec2 aUv; in float aSh; in vec3 aN; uniform mat4 uMVP, uModel, uView; uniform vec3 uEnv, uEye; out vec2 vUv; out float vSh; out vec3 vRel;
-    void main(){ vec4 w = uModel*vec4(aPos,1.0); vUv = aUv; vSh = aSh; vRel = w.xyz - uEye;
+    in vec3 aPos; in vec2 aUv; in float aSh; in vec3 aN; uniform mat4 uMVP, uModel, uView; uniform vec3 uEnv, uEye; out vec2 vUv; out float vSh; out vec3 vRel; out vec3 vWN;
+    void main(){ vec4 w = uModel*vec4(aPos,1.0); vUv = aUv; vSh = aSh; vRel = w.xyz - uEye; vWN = mat3(uModel)*aN;
       if (uEnv.x > 0.5) { vec3 e = normalize((uView*w).xyz), n = mat3(uView)*mat3(uModel)*aN, r = 2.0*dot(e,n)*n - e; vUv = (vec2(127.0*r.x, 127.0*r.z) + 127.0 - uEnv.yz) / 256.0; }
       gl_Position = uMVP*w; }`, `#version 300 es
-    precision highp float; in vec2 vUv; in float vSh; in vec3 vRel; uniform sampler2D uTex; uniform vec4 uCol; uniform float uShade, uHi, uLit, uNight, uGlow; uniform int uN;
+    precision highp float; in vec2 vUv; in float vSh; in vec3 vRel; in vec3 vWN; uniform sampler2D uTex; uniform vec4 uCol; uniform float uShade, uHi, uLit, uNight, uGlow; uniform int uN;
     uniform vec3 uSun, uSunC, uUp, uDown, uLP[${MAXL}], uLD[${MAXL}]; out vec4 o;
+    uniform samplerCube uProbe; uniform sampler2D uSky2; uniform float uReflect, uHasProbe, uHasSky; uniform vec3 uGround;   // real reflections
     void main(){ vec4 c = uCol.a > 0.0 ? uCol : texture(uTex, vUv);
       if (uShade > 0.5) { o = c; return; }
+      if (uReflect > 0.5) {                                   // car glass: reflect the live cube probe, falling back to the sky, plus a sun glint
+        vec3 Vd = normalize(vRel), N = dot(vWN, vWN) > 1e-6 ? normalize(vWN) : normalize(cross(dFdx(vRel), dFdy(vRel))); if (dot(N, Vd) > 0.0) N = -N;
+        vec3 R = reflect(Vd, N), sky = uGround;
+        if (uHasSky > 0.5) { float su = atan(R.x, R.z)*0.1591549 + 0.5, sv = 0.92*(1.0 - clamp(R.y, 0.0, 1.0));
+          sky = mix(uGround, texture(uSky2, vec2(su, sv)).rgb, clamp(R.y*4.0, 0.0, 1.0)); }
+        vec4 pr = uHasProbe > 0.5 ? texture(uProbe, R) : vec4(0.0);
+        vec3 refl = mix(sky, pr.rgb, pr.a); float fr = pow(1.0 - max(dot(N, -Vd), 0.0), 3.0);
+        o = vec4(refl*(0.82 + 0.5*fr) + uSunC*2.2*pow(max(dot(R, uSun), 0.0), 90.0), 1.0); return; }
       float a = c.a;
       if (uHi > 0.5) { vec2 s = vec2(textureSize(uTex, 0)), dx = dFdx(vUv)*s, dy = dFdy(vUv)*s; a *= 1.0 + 0.25*max(0.0, 0.5*log2(max(max(dot(dx,dx), dot(dy,dy)), 1e-6))); }   // smaller mip levels thin cut-outs; keep their coverage
       if (uCol.a <= 0.0 && a < 0.5) discard;
@@ -57,7 +67,8 @@ function create(gl, loc) {
             float cone = smoothstep(0.87, 0.98, k), fall = 1.0/(1.0 + r*r/2.2e7) * (1.0 - smoothstep(9000.0, 15000.0, r));
             l += vec3(2.0, 1.85, 1.5)*cone*fall*(0.5 + 0.5*max(dot(n, -d/max(r, 1.0)), 0.0)); } } }
       o = vec4(c.rgb*l, 1.0); }`, { aPos: loc.pos, aUv: loc.uv, aSh: loc.sh, aN: loc.n },
-    ['uMVP', 'uModel', 'uView', 'uEnv', 'uEye', 'uTex', 'uCol', 'uShade', 'uHi', 'uLit', 'uNight', 'uGlow', 'uN', 'uSun', 'uSunC', 'uUp', 'uDown', 'uLP', 'uLD']);
+    ['uMVP', 'uModel', 'uView', 'uEnv', 'uEye', 'uTex', 'uCol', 'uShade', 'uHi', 'uLit', 'uNight', 'uGlow', 'uN', 'uSun', 'uSunC', 'uUp', 'uDown', 'uLP', 'uLD',
+     'uProbe', 'uSky2', 'uReflect', 'uHasProbe', 'uHasSky', 'uGround']);
 
   // the sky uses the same flat mapping as the classic one, turned by the camera's roll about the middle of the view
   const skyP = program(`#version 300 es
@@ -108,9 +119,22 @@ function create(gl, loc) {
       for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v); };
     im.src = url; }
 
+  // ---- real reflections: a small cube probe of the scene around the player's car, and a blank texture so unused samplers stay complete
+  const blank2D = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, blank2D); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 130, 150, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const CUBE = 128; let cube = null, cubeFbo = null, cubeDepth = null, pframe = 0;
+  function initCube() { if (cube) return true; try {
+    cube = gl.createTexture(); gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    for (let i = 0; i < 6; i++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, gl.RGBA, CUBE, CUBE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_CUBE_MAP, k, v);
+    cubeDepth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, cubeDepth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, CUBE, CUBE);
+    cubeFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, cubeFbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, cubeDepth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_CUBE_MAP, null); gl.bindRenderbuffer(gl.RENDERBUFFER, null); return true;
+  } catch (e) { cube = null; return false; } }
+
   let items = []; const ident = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
   function begin() { items = []; nq = 0; }
-  function add(batches, model, phase, envPhase, envOff) { for (const b of batches) items.push({ b, model, phase, envPhase, envOff, decal: !!batches.decal, car: !!batches.car, d: 0 }); }
+  function add(batches, model, phase, envPhase, envOff) { for (const b of batches) items.push({ b, model, phase, envPhase, envOff, decal: !!batches.decal, car: !!batches.car, player: !!batches.player, d: 0 }); }
 
   // f: { proj(near, far), near, view, mul, eye, light, lights, sky, quadsAt (first quad drawn after the decals) }
   function flush(f) {
@@ -118,14 +142,37 @@ function create(gl, loc) {
     if (S.order) { for (const i of soft) i.d = i.model ? Math.hypot(i.model[12] - f.eye[0], i.model[13] - f.eye[1], i.model[14] - f.eye[2]) : 1e9;
       const rank = i => !i.model ? 0 : i.decal ? 1 : 2; soft.sort((a, b) => rank(a) - rank(b) || b.d - a.d); }
     gl.bindVertexArray(qv); gl.bindBuffer(gl.ARRAY_BUFFER, qb); if (nq) gl.bufferSubData(gl.ARRAY_BUFFER, 0, qd, 0, nq * QF);
+    // [enhanced] real reflections: draw the scene (minus the car glass and the player's own car) into a cube around the car, every other frame
+    const reflectOn = has('glass') && f.probe && initCube();
+    if (reflectOn && (pframe++ & 1) === 0) { const um = mesh.u, pit = solid.filter(i => !i.b.env && !i.player);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_CUBE_MAP, null); gl.activeTexture(gl.TEXTURE0);   // the cube is the render target now: keep it off its own sampler
+      gl.bindFramebuffer(gl.FRAMEBUFFER, cubeFbo); gl.viewport(0, 0, CUBE, CUBE); gl.depthRange(0, 1);
+      gl.useProgram(mesh.p); gl.bindSampler(0, null); gl.uniform1i(um.uTex, 0); gl.uniform1i(um.uProbe, 1); gl.uniform1i(um.uSky2, 2); gl.uniform3fv(um.uEye, f.probe.center);
+      gl.uniform1f(um.uShade, 0); gl.uniform1f(um.uHi, 0); gl.uniform1f(um.uReflect, 0); gl.uniform1f(um.uHasProbe, 0); gl.uniform1f(um.uHasSky, 0);
+      gl.uniform1f(um.uLit, S.light ? 1 : 0); gl.uniform1f(um.uNight, 0); gl.uniform1i(um.uN, 0);
+      gl.uniform3fv(um.uSun, L.dir); gl.uniform3fv(um.uSunC, L.col); gl.uniform3fv(um.uUp, L.up); gl.uniform3fv(um.uDown, L.down);
+      gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
+      for (let fi = 0; fi < 6; fi++) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + fi, cube, 0);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.uniformMatrix4fv(um.uMVP, false, f.probe.mvp[fi]);
+        for (const i of pit) { const b = i.b; gl.bindVertexArray(b.vao); gl.uniformMatrix4fv(um.uModel, false, i.model || ident); gl.uniform1f(um.uGlow, i.car ? -1 : i.model ? 0 : 1);
+          if (b.col) gl.uniform4fv(um.uCol, b.col);
+          else { const T = b.texs, m = b.seq ? b.seq.length : T.length, k = Math.min(m - 1, Math.floor(m * (i.phase || 0))), ti = b.seq ? b.seq[k] : k;
+            gl.uniform4f(um.uCol, 0, 0, 0, 0); gl.uniform3f(um.uEnv, 0, 0, 0); gl.bindTexture(gl.TEXTURE_2D, T[Math.min(T.length - 1, ti)]); }
+          gl.drawArrays(gl.TRIANGLES, 0, b.n); } }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+      gl.enable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.depthRange(0, 1); }
     if (S.sky && skyTex) { const k = f.sky, u = skyP.u; gl.useProgram(skyP.p); gl.bindSampler(0, null); gl.bindVertexArray(skyVao); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.bindTexture(gl.TEXTURE_2D, skyTex);
       gl.uniform1i(u.uTex, 0); gl.uniform2fv(u.uRes, k.res); gl.uniform2fv(u.uMid, k.mid); gl.uniform2fv(u.uSize, k.size); gl.uniform2fv(u.uPos, k.pos); gl.uniform2fv(u.uRot, [Math.cos(k.roll), Math.sin(k.roll)]);
       gl.uniform3fv(u.uBase, skyBase); gl.uniform1f(u.uFade, 8 / skyH); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); }
     const u = mesh.u, night = S.night && L.night, n = night ? Math.min(MAXL, f.lights.length) : 0;
     gl.useProgram(mesh.p); gl.uniform1i(u.uTex, 0); gl.uniformMatrix4fv(u.uView, false, f.view); gl.uniform3fv(u.uEye, f.eye); gl.uniform1f(u.uLit, S.light ? 1 : 0); gl.uniform1f(u.uNight, night ? 1 : 0); gl.uniform1i(u.uN, n);
     gl.uniform3fv(u.uSun, L.dir); gl.uniform3fv(u.uSunC, L.col); gl.uniform3fv(u.uUp, L.up); gl.uniform3fv(u.uDown, L.down);
+    gl.uniform1i(u.uProbe, 1); gl.uniform1i(u.uSky2, 2); gl.uniform1f(u.uReflect, 0); gl.uniform1f(u.uHasProbe, reflectOn ? 1 : 0); gl.uniform1f(u.uHasSky, skyTex ? 1 : 0); gl.uniform3fv(u.uGround, L.down);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, skyTex || blank2D); gl.activeTexture(gl.TEXTURE0);
     if (n) { const P = [], D = []; for (const l of f.lights.slice(0, n)) { P.push(l.p[0] - f.eye[0], l.p[1] - f.eye[1], l.p[2] - f.eye[2]); D.push(...l.d); } gl.uniform3fv(u.uLP, P); gl.uniform3fv(u.uLD, D); }
     const draw = i => { const b = i.b, hi = S.filter && !b.shade; gl.bindVertexArray(b.vao); gl.uniformMatrix4fv(u.uModel, false, i.model || ident); gl.uniform1f(u.uGlow, i.car ? -1 : i.model ? 0 : 1);
+      gl.uniform1f(u.uReflect, reflectOn && b.env ? 1 : 0);
       if (b.col) gl.uniform4fv(u.uCol, b.col);
       else { const T = hi ? b.mips : b.texs, m = b.seq ? b.seq.length : T.length, k = Math.min(m - 1, Math.floor(m * ((b.env ? i.envPhase : i.phase) || 0))), fi = b.seq ? b.seq[k] : k;
         gl.uniform4f(u.uCol, 0, 0, 0, 0); gl.uniform3f(u.uEnv, b.env ? 1 : 0, i.envOff ? i.envOff[0] : 0, i.envOff ? i.envOff[1] : 0); gl.bindSampler(0, hi ? sampler : null); gl.bindTexture(gl.TEXTURE_2D, T[Math.min(T.length - 1, fi)]); }
