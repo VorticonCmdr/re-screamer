@@ -1,0 +1,14 @@
+{
+  "name": "screamer-asset-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Viewer for the data files of the 1995 DOS game Screamer. Contains no game data; reads your own copy.",
+  "scripts": {
+    "dev": "vite",
+    "start": "vite --open"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

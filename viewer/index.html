@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screamer asset viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<nav id="nav">
+  <h1>Screamer <small>asset viewer</small></h1>
+  <a href="track-editor.html" style="display:block;padding:10px 18px;color:inherit">Circuit workshop ↗</a>
+  <a href="car-editor.html" style="display:block;padding:10px 18px;color:inherit">Car workshop ↗</a>
+  <div id="navlist"></div>
+  <footer id="navfoot"></footer>
+</nav>
+<main id="main"></main>
+<div id="lightbox" hidden><div id="lbbar"></div><div id="lbwrap"><img id="lbimg" alt=""></div></div>
+<script src="viewer-core.js"></script>
+<script src="game-source.js"></script>
+<script src="extract.js"></script>
+<script src="boot.js" data-then="viewer-gl.js viewer.js"></script>
+</body>
+</html>

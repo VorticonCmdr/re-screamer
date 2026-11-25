@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screamer — drive</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e7ecf3; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #sky { position: fixed; inset: 0; background-repeat: repeat-x; image-rendering: pixelated; }
+  #cv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 16px; bottom: 14px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #hud .spd { font-size: 46px; font-weight: 800; letter-spacing: -1px; }
+  #hud .spd small { font-size: 16px; font-weight: 600; opacity: .7; margin-left: 4px; }
+  #hud .gear { font-size: 20px; font-weight: 700; margin-left: 10px; color: #ffd36a; }
+  #hud .rpm { width: 220px; height: 7px; background: #0004; border: 1px solid #ffffff22; border-radius: 4px; margin: 3px 0 5px; overflow: hidden; }
+  #hud .rpm i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#4fd1ff,#ffd36a 72%,#ff5a3d 90%); }
+  #hud .row { opacity: .9; }
+  #hud b { color: #ff6a3d; }
+  #ndl i { position: absolute; width: 3px; height: 9.5vh; margin: -9.5vh 0 0 -1.5px; background: #f4f4f4; transform-origin: 50% 100%; border-radius: 2px; }
+  #nSpd { left: 36.3%; top: 73.6%; } #nRpm { left: 62.7%; top: 73.4%; }
+  #clock { position: fixed; top: 12px; left: 0; right: 0; text-align: center; font-size: 40px; font-weight: 900; font-variant-numeric: tabular-nums; text-shadow: 0 2px 6px #000; pointer-events: none; }
+  #clock small { display: block; font-size: 11px; letter-spacing: 3px; opacity: .7; font-weight: 700; }
+  #clock.low { color: #ff5a3d; }
+  #help { position: fixed; right: 16px; bottom: 14px; text-align: right; opacity: .55; font-size: 12px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #menu[hidden], #hud[hidden], #help[hidden], #clock[hidden] { display: none; }
+  #menu { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; background: radial-gradient(60% 60% at 50% 35%, #1a2030, #0b0d12); z-index: 5; overflow: auto; }
+  #menu h1 { margin: 0; font-size: 40px; font-weight: 900; letter-spacing: -1px; color: #ff6a3d; text-align: center; }
+  #menu h1 small { display: block; font-size: 13px; font-weight: 600; letter-spacing: 2px; color: #9aa6b8; margin-top: 4px; }
+  #menu .panel { background: #141926; border: 1px solid #263048; border-radius: 12px; padding: 18px 22px; width: 520px; max-width: 86vw; }
+  #menu .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  #menu label { display: block; margin: 10px 0 4px; font-size: 12px; color: #9aa6b8; }
+  #menu select { width: 100%; padding: 9px 10px; background: #0e1220; color: #e7ecf3; border: 1px solid #2a3450; border-radius: 8px; font-size: 14px; }
+  #menu .go { margin-top: 18px; width: 100%; padding: 12px; font-size: 16px; font-weight: 800; color: #0b0d12; background: #ff6a3d; border: 0; border-radius: 9px; cursor: pointer; }
+  #menu .go:hover { background: #ff7f58; }
+  #menu .note { color: #717d92; font-size: 11.5px; margin-top: 12px; }
+  #stat { color: #9aa6b8; min-height: 16px; font-size: 12px; text-align: center; }
+  #big { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; font-weight: 900; color: #fff; text-shadow: 0 3px 16px #000; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 4; }
+  #big .n { font-size: 120px; letter-spacing: -4px; }
+  #big .t { font-size: 34px; letter-spacing: 1px; }
+  #wrong { position: fixed; top: 22%; left: 0; right: 0; text-align: center; font-size: 30px; font-weight: 800; color: #ff5a3d; text-shadow: 0 2px 10px #000; pointer-events: none; opacity: 0; transition: opacity .15s; }
+  #result { position: fixed; inset: 0; display: none; place-content: center; gap: 10px; text-align: center; background: #0b0d12dd; z-index: 6; }
+  #result.show { display: grid; }
+  #result h2 { font-size: 40px; margin: 0; color: #ff6a3d; }
+  #result .pos { font-size: 22px; }
+  #result pre { font: 13px/1.5 ui-monospace, monospace; color: #cdd6e4; margin: 6px 0; }
+  #result button { margin-top: 8px; padding: 10px 24px; font-size: 15px; font-weight: 800; color: #0b0d12; background: #ff6a3d; border: 0; border-radius: 9px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="sky"></div>
+<canvas id="cv"></canvas>
+<img id="cock" alt="" hidden style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated">
+
+<canvas id="hudc" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3"></canvas>
+<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · A / Z gear up / down · C camera · M map size · P pause (CD player) · Esc end the race · R back to track</div>
+<div id="menu">
+  <h1>SCREAMER<small>DRIVE — rebuilt from the game's data and code</small></h1>
+  <div class="panel">
+    <div class="two">
+      <div><label for="selTrack">Track</label><select id="selTrack"></select></div>
+      <div><label for="selCar">Car</label><select id="selCar"></select></div>
+      <div><label for="selMode">Game</label><select id="selMode">
+        <option value="race" selected>Race</option><option value="attack">Time Attack</option><option value="carnage">Cone Carnage</option><option value="slalom">Slalom</option></select></div>
+      <div><label for="selDiff">Difficulty</label><select id="selDiff">
+        <option value="A">Rookie</option><option value="B" selected>Normal</option><option value="C">Pro</option></select></div>
+      <div><label for="selOpp">Opponents</label><select id="selOpp">
+        <option value="9" selected>9 rivals (as in the game)</option><option value="5">5 rivals</option><option value="0">none</option></select></div>
+      <div><label for="selLaps">Laps</label><select id="selLaps">
+        <option value="2">2 laps</option><option value="3" selected>3 laps</option><option value="5">5 laps</option><option value="1">1 lap</option></select></div>
+      <div><label for="selSnd">Sound</label><select id="selSnd"><option value="1" selected>on</option><option value="0">off</option></select></div>
+      <div><label for="selMus">Music</label><select id="selMus"><option value="1" selected>CD track of the circuit</option><option value="0">off</option></select></div>
+      <div><label>Controls</label><button type="button" id="ctlBtn" style="width:100%;padding:7px;border-radius:7px;border:1px solid #ffffff22;background:#151a24;color:#e8edf5;cursor:pointer">set up…</button></div>
+      <div><label for="selClock">Countdown clock</label><select id="selClock"><option value="1" selected>on (as in the game)</option><option value="0">off (the game's CLOCK cheat)</option></select></div>
+    </div>
+    <div id="ctl" hidden style="margin:8px 0;padding:10px;border:1px solid #ffffff22;border-radius:8px;font-size:13px">
+      <div id="ctlRows" style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px"></div>
+      <div style="margin-top:8px;color:#9aa6b8">Click an action, then press a key, a pad button or move a stick. <span id="padStat"></span>
+        <button type="button" id="ctlReset" style="margin-left:8px;padding:3px 10px;border-radius:6px;border:1px solid #ffffff22;background:#151a24;color:#e8edf5;cursor:pointer">game defaults</button></div>
+    </div>
+    <button class="go" id="go">DRIVE</button>
+    <div id="stat"></div>
+    <div class="note"><b>Taken from the game's code:</b> engine and gearbox, launch wheelspin, brakes, steering, brake-drift, cornering
+      slide and spin-out with the track's skid zones, four-wheel ground contact and the suspension wobble, the body-corner test at the
+      track edge with its bounce and crash, car-to-car contact, opponents with catch-up and slow zones, start grid, checkpoint clock,
+      obstacles, traffic, speech, cameras, field of view, sky placement, which sound is which, shadow, tyre smoke, the cockpit picture with
+      its dials, the circuit's CD track, rivals hitting each other, crashing, leaning and steering round you, their engine sound, and the whole
+      on-screen display (lap, position, clock, times, map, rev counter, start lights, result, PLAY AGAIN?).
+      <b>Games:</b> Race, Time Attack (beat your own ghost), Cone Carnage (each cone is a second), Slalom (each gate is worth seconds) - the last three are one lap, alone.
+      <b>Keys:</b> arrows drive · A / Z gears · C camera · M map size · P pause (CD player; ← → change track) · Esc end the race · R back to track (not in the game).
+      A game pad works as soon as a button is pressed. <b>Simplified:</b> the cockpit picture is stretched to the window; the CD player only changes track.
+      Not checked against the running game.</div>
+  </div>
+</div>
+
+<script src="viewer-core.js"></script>
+<script src="game-source.js"></script>
+<script src="extract.js"></script>
+<script src="boot.js" data-then="viewer-gl.js play.js"></script>
+</body>
+</html>

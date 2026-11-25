@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screamer — drive</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e7ecf3; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #cv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 16px; bottom: 14px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #hud .spd { font-size: 46px; font-weight: 800; letter-spacing: -1px; }
+  #hud .spd small { font-size: 16px; font-weight: 600; opacity: .7; margin-left: 4px; }
+  #hud .row { opacity: .9; }
+  #hud b { color: #ff6a3d; }
+  #help { position: fixed; right: 16px; bottom: 14px; text-align: right; opacity: .55; font-size: 12px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #menu[hidden] { display: none; }
+  #menu { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; background: radial-gradient(60% 60% at 50% 35%, #1a2030, #0b0d12); z-index: 5; }
+  #menu h1 { margin: 0; font-size: 40px; font-weight: 900; letter-spacing: -1px; color: #ff6a3d; text-align: center; }
+  #menu h1 small { display: block; font-size: 13px; font-weight: 600; letter-spacing: 2px; color: #9aa6b8; margin-top: 4px; }
+  #menu .panel { background: #141926; border: 1px solid #263048; border-radius: 12px; padding: 18px 22px; width: 460px; max-width: 86vw; }
+  #menu label { display: block; margin: 10px 0 4px; font-size: 12px; color: #9aa6b8; }
+  #menu select { width: 100%; padding: 9px 10px; background: #0e1220; color: #e7ecf3; border: 1px solid #2a3450; border-radius: 8px; font-size: 14px; }
+  #menu .go { margin-top: 18px; width: 100%; padding: 12px; font-size: 16px; font-weight: 800; color: #0b0d12; background: #ff6a3d; border: 0; border-radius: 9px; cursor: pointer; }
+  #menu .go:hover { background: #ff7f58; }
+  #menu .note { color: #717d92; font-size: 11.5px; margin-top: 12px; }
+  #stat { color: #9aa6b8; min-height: 16px; font-size: 12px; text-align: center; }
+  #flash { position: fixed; inset: 0; display: grid; place-content: center; font-size: 30px; font-weight: 800; color: #fff; text-shadow: 0 2px 10px #000; pointer-events: none; opacity: 0; transition: opacity .25s; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud" hidden>
+  <div class="spd"><span id="kmh">0</span><small>KM/H</small></div>
+  <div class="row">Lap <b id="lap">1</b> · <span id="time">0:00.00</span> · best <span id="best">—</span></div>
+  <div class="row">Pos <b id="pos">1</b>/<span id="field">1</span></div>
+</div>
+<div id="help" hidden>↑ throttle · ↓ brake · ← → steer · R reset · Esc menu</div>
+<div id="flash"></div>
+<div id="menu">
+  <h1>SCREAMER<small>DRIVE — built from the extracted data</small></h1>
+  <div class="panel">
+    <label>Track</label><select id="selTrack"></select>
+    <label>Car</label><select id="selCar"></select>
+    <label>Opponents</label><select id="selOpp">
+      <option value="5">5 rivals</option><option value="9">9 rivals</option><option value="0">none</option>
+    </select>
+    <button class="go" id="go">DRIVE</button>
+    <div id="stat"></div>
+    <div class="note">Real track geometry, car models, textures and opponent racing lines. Physics is a loose arcade take on the traced
+      formulas (speed, braking, steering, off-road grip); it does not reproduce the original gearbox. Keyboard needed.</div>
+  </div>
+</div>
+
+<script src="viewer-core.js"></script>
+<script src="game-source.js"></script>
+<script src="extract.js"></script>
+<script src="boot.js" data-then="viewer-gl.js play-rail.js"></script>
+</body>
+</html>
