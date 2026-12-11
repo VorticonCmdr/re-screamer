@@ -5,6 +5,10 @@ Browser tools for the 1995 DOS racing game *Screamer*: look at the game's files,
 This is an unofficial hobby project. **It contains no game data.** You need your own copy of the game: either the installed game
 folder or an image of the CD.
 
+**[Open Screamer tools on GitHub Pages](https://www.decompile.tools/re-screamer/)** in a desktop browser with WebGL2.
+Choose your game folder or drop your CD image onto the page. The tools read the files locally in your browser.
+From the asset viewer, choose **Drive**, **Circuit workshop** or **Car workshop**.
+
 ## What is in it
 
 | Page | What it does |
@@ -14,13 +18,11 @@ folder or an image of the CD.
 | Circuit workshop (`track-editor.html`) | Edits the original circuits or makes new ones, and exports them for the original game |
 | Car workshop (`car-editor.html`) | Edits the original cars or makes new ones, and exports them for the original game |
 
-## What you need
+## Run locally
 
 - Your own copy of *Screamer*
 - [Node.js](https://nodejs.org) 20.19 or later, or 22.12 or later
 - A current desktop browser with WebGL2. Chrome or Edge can remember where your game is; other browsers ask each time.
-
-## Start
 
 ```
 git clone https://github.com/VorticonCmdr/re-screamer.git
